@@ -570,21 +570,48 @@ pub fn parse(text: &str) -> Result<VmfFile, VmfError> {
 
     let mut material_names = vec![String::new(); crate::render::texture::MATERIAL_COUNT];
     let mut remap = [None; crate::render::texture::MATERIAL_COUNT];
-    let mut free_slots = occupied_palette
-        .iter()
-        .enumerate()
-        .filter_map(|(index, occupied)| (!*occupied).then_some(index));
-    for (external_index, name) in material_slots.into_iter().enumerate() {
+    // The debug slot is never handed to a map's own texture: a map that names more
+    // textures than the palette has slots would otherwise paint its last surfaces in
+    // the debug colour. Surfaces that find no slot fall back to concrete instead.
+    let concrete = material_index("concrete").unwrap_or(0);
+    let mut taken = occupied_palette;
+    if let Some(debug) = material_index("debug") {
+        if let Some(slot) = taken.get_mut(debug as usize) {
+            *slot = true;
+        }
+    }
+    let names: Vec<Option<String>> = material_slots.into_iter().collect();
+    // First pass: a texture whose name holds a palette word takes that palette slot, so
+    // `metal/...` lands on metal. It runs before any unknown texture is placed, because an
+    // unknown name would otherwise claim the concrete slot ahead of the real concrete.
+    for (external_index, name) in names.iter().enumerate() {
         let Some(name) = name else { continue };
-        if let Some(renderer_slot) = free_slots.next() {
+        let Some(guess) = material_match(name).map(|index| index as usize) else {
+            continue;
+        };
+        if guess < taken.len() && !taken[guess] {
+            taken[guess] = true;
+            material_names[guess] = name.clone();
+            remap[external_index] = Some(guess as u16);
+        }
+    }
+    // Second pass: everything else takes the next free slot, and falls back to concrete
+    // when there is none.
+    for (external_index, name) in names.into_iter().enumerate() {
+        let Some(name) = name else { continue };
+        if remap[external_index].is_some() {
+            continue;
+        }
+        if let Some(renderer_slot) = taken.iter().position(|used| !*used) {
+            taken[renderer_slot] = true;
             material_names[renderer_slot] = name;
             remap[external_index] = Some(renderer_slot as u16);
         } else {
             warnings.push(format!(
-                "VMF has no free renderer material slot for '{}'; showing the built-in debug material",
+                "VMF has no free renderer material slot for '{}'; showing it as concrete",
                 name
             ));
-            remap[external_index] = Some(8);
+            remap[external_index] = Some(concrete);
         }
     }
 
@@ -596,7 +623,7 @@ pub fn parse(text: &str) -> Result<VmfFile, VmfError> {
                 brush.material = remap
                     .get(external_index)
                     .and_then(|slot| *slot)
-                    .unwrap_or(8);
+                    .unwrap_or(concrete);
             }
         }
     }
@@ -1289,10 +1316,14 @@ fn number(text: &str, index: usize) -> Option<f32> {
 ///
 /// A VMF names textures by path - `concrete/wall_concrete001`,
 /// `metal/floorMetal001` - so the palette is matched on the words in the name.
-/// Anything unrecognised becomes the debug material, which is deliberately garish:
-/// a texture this engine cannot draw should look wrong rather than quietly look
-/// like concrete.
+/// Anything unrecognised becomes concrete: a real map names dozens of textures no
+/// palette has, and one unknown surface should not turn the whole level magenta.
 pub fn material_for(texture: &str) -> u16 {
+    material_match(texture).unwrap_or_else(|| material_index("concrete").unwrap_or(0))
+}
+
+/// The palette material a texture name points at, or `None` when no palette word is in it.
+fn material_match(texture: &str) -> Option<u16> {
     let name = texture.to_ascii_lowercase();
     // The specific names come before the general ones, because a name that contains both
     // - `concrete/floor_concrete001`, or a wooden crate painted with `metal/paintMetal001`
@@ -1323,15 +1354,15 @@ pub fn material_for(texture: &str) -> u16 {
     ] {
         if name.contains(keyword) {
             if let Some(index) = material_index(keyword) {
-                return index;
+                return Some(index);
             }
         }
     }
-    // A real map names dozens of textures this list has never heard of, and painting all
-    // of them magenta is not helpful - it makes the whole level look broken rather than
-    // one surface. An unrecognised name becomes concrete, and `r_showtextures 0` is how a
-    // player checks what the map is really made of.
-    material_index("concrete").unwrap_or(0)
+    // A real map names dozens of textures this list has never heard of. The caller turns
+    // `None` into concrete, because painting them magenta makes a whole level look broken
+    // rather than one surface. `r_showtextures 0` is how a player checks what the map is
+    // really made of.
+    None
 }
 
 /// What a texture name says about the contents of the volume it is used for.

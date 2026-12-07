@@ -1406,7 +1406,9 @@ fn a_brush_face_carries_texture_coordinates_that_span_a_tile() {
 
         // The smallest readable 4x4 RGBA8888 VTF: one mip, no low-res preview.
         let mut vtf = vec![0u8; 80 + 4 * 4 * 4];
-        vtf[0..3].copy_from_slice(b"VTF");
+        vtf[0..4].copy_from_slice(b"VTF\0");
+        vtf[4..8].copy_from_slice(&7u32.to_le_bytes());
+        vtf[8..12].copy_from_slice(&2u32.to_le_bytes());
         vtf[12..16].copy_from_slice(&80u32.to_le_bytes());
         vtf[16..18].copy_from_slice(&4u16.to_le_bytes());
         vtf[18..20].copy_from_slice(&4u16.to_le_bytes());
@@ -1490,6 +1492,3 @@ fn a_brush_face_carries_texture_coordinates_that_span_a_tile() {
     }
 
 }
-
-
-
