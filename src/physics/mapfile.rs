@@ -976,7 +976,7 @@ mod tests {
     }
 
     #[test]
-    fn a_vmf_beside_a_valve_map_loads_the_valve_geometry() {
+    fn a_vmf_beside_a_valve_map_obeys_the_timestamp_rule() {
         let Some(vmf) = crate::core::gameinfo::search_roots()
             .into_iter()
             .map(|root| root.join("maps").join("sp1_intromap3"))
@@ -987,11 +987,25 @@ mod tests {
         else {
             return;
         };
-        // Asking for the `.vmf` directly must not hand back the decompiled
-        // brushes while the compiled geometry sits next to it.
+
+        // A newer VMF represents edits made after the last BSP compile, so it
+        // must win. Otherwise the Valve BSP carries the full compiled geometry.
+        // Do not assume a fixed timestamp order here: archive extraction and
+        // copying can preserve or rewrite timestamps differently on each machine.
+        let bsp = vmf.with_extension("bsp");
+        let vmf_is_newer = match (modified(&vmf), modified(&bsp)) {
+            (Some(vmf_time), Some(bsp_time)) => vmf_time > bsp_time,
+            _ => false,
+        };
+
         let (loaded, source) = load(&vmf.to_string_lossy());
-        assert!(matches!(source, Source::ValveBsp(_)), "got {source:?}");
-        assert!(loaded.surfaces.len() > 100, "the real faces came across");
+        if vmf_is_newer {
+            assert!(matches!(source, Source::Vmf(_)), "newer VMF should win, got {source:?}");
+            assert!(!loaded.brushes.is_empty(), "the edited VMF geometry came across");
+        } else {
+            assert!(matches!(source, Source::ValveBsp(_)), "compiled BSP should win, got {source:?}");
+            assert!(loaded.surfaces.len() > 100, "the real compiled faces came across");
+        }
     }
 
     #[test]
