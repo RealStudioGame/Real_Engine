@@ -1,0 +1,73 @@
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2021"
+description = "Real Engine - Source-engine-like 3D engine written in Rust on DirectX 11"
+license = "MIT"
+
+# The engine as a DLL. See the long comment further down for why this is a `dylib` and
+# why it is outside a workspace.
+[lib]
+name = "engine"
+crate-type = ["dylib"]
+path = "src/lib.rs"
+
+# The engine, built as a dynamic library, and deliberately outside any workspace.
+#
+# `dylib` is the point of this arrangement. A static library is copied into every
+# program that links it, so the launcher, the client module and the server module each
+# got their own copy of the map format, the collision tree and the wire protocol — three
+# engines kept in step by hand, able to disagree at runtime without anything noticing.
+# As a `dylib` there is one `engine.dll` and everything else resolves against it:
+#
+# | Source        | Real Engine       |
+# |---------------|-------------------|
+# | `engine.dll`  | this crate        |
+# | `client.dll`  | `crates/client`   |
+# | `server.dll`  | `crates/server`   |
+# | launcher      | `crates/launcher` |
+#
+# # Why the empty workspace table at the bottom
+#
+# Two Cargo limitations, both found the hard way:
+#
+# 1. A `dylib` cannot be a workspace member. The linker needs `std` in a static *and* a
+#    dynamic form, and a workspace insists on one — every build fails with "cannot
+#    satisfy dependencies so `std` only shows up once".
+# 2. Listing `rlib` alongside `dylib` compiles, but Cargo then picks the `rlib` for
+#    anything depending on this crate, so the binaries link the engine statically and
+#    the `engine.dll` sits beside them unused.
+#
+# The empty table makes this package its own workspace root, which keeps it out of the
+# shared one and gives the path dependency somewhere to resolve. Not a mistake to be
+# tidied away.
+[workspace]
+
+[dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Com",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+# Unwinding matters once a dylib is loaded by a host: an aborting panic would take the
+# host process down instead of surfacing as an error.
+panic = "unwind"
+# Symbols kept. `engine.dll` is loaded through the loader and a crash in it with no
+# symbols is a crash report that says nothing. The cost is file size, and it is paid
+# on purpose — the alternative is a bug that cannot be diagnosed.
+strip = "none"
