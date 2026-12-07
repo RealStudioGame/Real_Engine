@@ -1,26 +1,12 @@
-# The engine as a linkable library, so its own tests have something to link against.
-#
-# # Why this package exists
-#
-# The engine builds as a `dylib`, because that is what makes `engine.dll` the real
-# engine rather than a shell of exported functions. A `dylib` cannot be linked into a
-# test binary, though: `cargo test` needs to resolve `engine::…` at link time, and the
-# only thing on offer is a DLL that is not there yet.
-#
-# The obvious fix is to build both, `crate-type = ["dylib", "rlib"]`. That works, and
-# then Cargo picks the `rlib` for everything — including the launcher — which puts the
-# whole engine back inside `real_engine_launcher.exe` and leaves `engine.dll` as a large
-# file nobody loads. Measured: 944 KB against 196 KB.
-#
-# So the tests get their own package instead. It compiles the same `src/lib.rs`, so
-# there is one copy of the engine's source and no risk of the two drifting, and it is
-# built only when something asks for it. `build.ps1` runs the tests from here.
+# Test-only rlib target that compiles the same engine source as the runtime `dylib`.
+# Keeping this target separate avoids changing the runtime crate type just to provide
+# a library target for the test harness. `build.ps1` runs the tests from here.
 [package]
 name = "engine-test"
 version = "0.1.0"
 edition = "2021"
 description = "The engine as a linkable library, so its own tests can link against it"
-license = "MIT"
+license = "GPL-3.0-only"
 # Not a thing anybody installs; it exists to be linked by `cargo test`.
 publish = false
 

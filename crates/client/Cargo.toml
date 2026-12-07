@@ -3,7 +3,7 @@ name = "client"
 version = "0.1.0"
 edition = "2021"
 description = "Real Engine client module: prediction, snapshots, and the C ABI a launcher loads"
-license = "MIT"
+license = "GPL-3.0-only"
 
 # A cdylib because this is loaded at runtime by the launcher, the way Source
 # loads client.dll rather than linking it.
@@ -12,17 +12,14 @@ name = "client"
 path = "src/lib.rs"
 crate-type = ["cdylib"]
 
-# A member of the launcher's workspace, stated here because the nearest ancestor
-# manifest is the engine's and that one is its own workspace root. Without this, Cargo
-# reads this package as belonging to the engine's empty workspace instead.
+# This nested package is its own workspace root because its nearest ancestor
+# manifest belongs to the engine package. It is built separately by build.ps1.
 [workspace]
 members = ["."]
 default-members = ["."]
 
-# Identical to the engine's profile. Each package is its own workspace root, so each
-# keeps its own copy — and when they disagree, Cargo cannot resolve the `dylib`
-# dependency and every target fails with "can't find crate for `engine`". The four
-# copies across this workspace and the engine's must stay the same line for line.
+# Keep this profile aligned with the engine and launcher profiles. The dynamic-library
+# dependency setup should be re-tested on Windows after changing these settings.
 [profile.release]
 opt-level = 3
 lto = "thin"

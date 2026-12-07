@@ -3,30 +3,25 @@ name = "launcher"
 version = "0.1.0"
 edition = "2021"
 description = "Real Engine launcher: owns the window and the frame loop, loads engine.dll, client.dll and server.dll"
-license = "MIT"
+license = "GPL-3.0-only"
 # Three binaries, so `cargo run` needs to be told which one is "the game". Without
 # this it refuses to guess and the most obvious command to try fails before anything
 # runs.
 default-run = "real_engine_launcher"
 
-# A separate workspace from the engine on purpose. Cargo cannot put a `dylib` in a
-# workspace — it needs `std` as both a static and a dynamic library and insists on one
-# — so the engine is its own workspace root and this is the second one.
+# This package is an independent workspace root. The build script builds it
+# separately from the engine and the client/server cdylibs, keeping each runtime
+# artifact's Cargo graph and target directory isolated.
 #
-# Only the binaries live here. `client` and `server` are cdylibs with their own
-# `[workspace]` tables, because each one's nearest ancestor manifest is the engine's, and
-# without a table of their own Cargo would read them as members of the engine's empty
-# workspace rather than of this one.
+# Only the launcher binaries live here. `client` and `server` have their own workspace
+# roots because their manifests are nested under the engine's workspace root.
 [workspace]
 members = ["."]
 default-members = ["."]
 
-# Identical to the engine's profile, and that is the point rather than a copy for
-# tidiness. Each of these packages is its own workspace root, so each carries its own
-# copy of the profile — and when they disagree, Cargo resolves the `dylib` dependency
-# against the profile it was built for, fails to find it, and every target reports
-# "can't find crate for `engine`". The three profiles here and the engine's must stay
-# the same line for line.
+# Keep this profile aligned with the engine/client/server profiles. The separate
+# dynamic-library build graph is sensitive to toolchain and profile mismatches; changing
+# these settings should be followed by a full Windows build and DLL-loading test.
 [profile.release]
 opt-level = 3
 lto = "thin"
@@ -39,9 +34,8 @@ panic = "unwind"
 strip = "none"
 
 [dependencies]
-# The engine is a `dylib`, and Cargo cannot put one of those in a workspace, so this is
-# a path dependency on a package that is its own workspace root rather than a member of
-# ours. It is why `cargo build` has to be run from here and the engine built first.
+# The engine is a path dependency with its own workspace root. Build the engine first
+# and use build.ps1 so the matching runtime DLLs are copied into place.
 engine = { path = "../.." }
 
 # The launcher owns the window and the frame loop, the way Source's launcher does

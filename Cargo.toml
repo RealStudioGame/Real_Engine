@@ -3,44 +3,18 @@ name = "engine"
 version = "0.1.0"
 edition = "2021"
 description = "Real Engine - Source-engine-like 3D engine written in Rust on DirectX 11"
-license = "MIT"
+license = "GPL-3.0-only"
 
-# The engine as a DLL. See the long comment further down for why this is a `dylib` and
-# why it is outside a workspace.
+# The engine is built as a Rust dynamic library and has its own Cargo workspace root.
 [lib]
 name = "engine"
 crate-type = ["dylib"]
 path = "src/lib.rs"
 
-# The engine, built as a dynamic library, and deliberately outside any workspace.
-#
-# `dylib` is the point of this arrangement. A static library is copied into every
-# program that links it, so the launcher, the client module and the server module each
-# got their own copy of the map format, the collision tree and the wire protocol — three
-# engines kept in step by hand, able to disagree at runtime without anything noticing.
-# As a `dylib` there is one `engine.dll` and everything else resolves against it:
-#
-# | Source        | Real Engine       |
-# |---------------|-------------------|
-# | `engine.dll`  | this crate        |
-# | `client.dll`  | `crates/client`   |
-# | `server.dll`  | `crates/server`   |
-# | launcher      | `crates/launcher` |
-#
-# # Why the empty workspace table at the bottom
-#
-# Two Cargo limitations, both found the hard way:
-#
-# 1. A `dylib` cannot be a workspace member. The linker needs `std` in a static *and* a
-#    dynamic form, and a workspace insists on one — every build fails with "cannot
-#    satisfy dependencies so `std` only shows up once".
-# 2. Listing `rlib` alongside `dylib` compiles, but Cargo then picks the `rlib` for
-#    anything depending on this crate, so the binaries link the engine statically and
-#    the `engine.dll` sits beside them unused.
-#
-# The empty table makes this package its own workspace root, which keeps it out of the
-# shared one and gives the path dependency somewhere to resolve. Not a mistake to be
-# tidied away.
+# The engine is intentionally an independent workspace root. The build script
+# builds it separately from the launcher and runtime modules so their Cargo build
+# graphs and runtime artifacts remain isolated. Do not merge these packages into one
+# workspace without re-checking the dylib dependency graph and DLL loading on Windows.
 [workspace]
 
 [dependencies]

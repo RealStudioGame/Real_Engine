@@ -3,12 +3,9 @@
 Builds the engine and the programs that load it.
 
 .DESCRIPTION
-The build is four cargo invocations, and it has to be four.
-
-`engine.dll` is a `dylib`, and Cargo cannot put a `dylib` in a workspace: the linker
-needs `std` in a static and a dynamic form at once and a workspace insists on one. So
-the engine is its own workspace root, the launcher and the two runtime modules are
-separate workspace roots of their own, and this script drives them in order.
+The build runs the engine, launcher and runtime modules as separate Cargo projects.
+The workspace layout isolates their build graphs and output directories; this script
+builds them in order and then assembles the matching runtime files.
 
 Building anything out of order leaves a program linking a stale `engine.dll`, which
 does not fail loudly — it resolves symbols against different code and misbehaves in
@@ -133,8 +130,8 @@ foreach ($module in @('client', 'server')) {
     }
 }
 
-# A test binary lives in `deps`, and the launcher looks for its modules beside the
-# executable, so the tests need the modules there too even though the game does not.
+# A test binary lives in `deps`; keep the matching modules and engine beside it so
+# dynamic loading resolves the same runtime files as the launcher.
 $deps = Join-Path $out 'deps'
 if (Test-Path $deps) {
     $toDeps = @()
@@ -227,12 +224,23 @@ if ($SkipTests) {
     return
 }
 
+# The test suite checks real map assets. Fail here with an actionable message instead
+# of creating a junction to a missing directory and reporting unrelated file errors.
+$requiredMaps = @(
+    (Join-Path $root 'maps\test_lab.map'),
+    (Join-Path $root 'maps\test_lab_vmf.vmf'),
+    (Join-Path $root 'maps\test_hall.map')
+)
+$missingMaps = @($requiredMaps | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+if ($missingMaps.Count -gt 0) {
+    $missingList = ($missingMaps | ForEach-Object { '  - ' + $_ }) -join [Environment]::NewLine
+    throw "Required test map assets are missing:`n$missingList`nRestore the maps folder or run .\build.ps1 -SkipTests to build without tests."
+}
+
 # 4. Tests, from each package's own workspace root.
 #
-# The engine's tests run against `engine-test`, an rlib built from the same sources. A
-# `dylib` cannot be linked into a test binary, and building both types in one package
-# makes Cargo pick the rlib for the launcher too — which puts the whole engine back
-# inside the executable. Measured: 944 KB against 196 KB.
+# The test-only package compiles the same engine source as an rlib for the test
+# harness, while the runtime package remains configured as a dylib.
 Invoke-Cargo -Directory (Join-Path $root 'engine-test') -Arguments (@('test') + $releaseFlag)
 
 # The launcher's tests, single-threaded. The allocation target counts a
