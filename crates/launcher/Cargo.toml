@@ -1,0 +1,79 @@
+[package]
+name = "launcher"
+version = "0.1.0"
+edition = "2021"
+description = "Real Engine launcher: owns the window and the frame loop, loads engine.dll, client.dll and server.dll"
+license = "MIT"
+# Three binaries, so `cargo run` needs to be told which one is "the game". Without
+# this it refuses to guess and the most obvious command to try fails before anything
+# runs.
+default-run = "real_engine_launcher"
+
+# A separate workspace from the engine on purpose. Cargo cannot put a `dylib` in a
+# workspace — it needs `std` as both a static and a dynamic library and insists on one
+# — so the engine is its own workspace root and this is the second one.
+#
+# Only the binaries live here. `client` and `server` are cdylibs with their own
+# `[workspace]` tables, because each one's nearest ancestor manifest is the engine's, and
+# without a table of their own Cargo would read them as members of the engine's empty
+# workspace rather than of this one.
+[workspace]
+members = ["."]
+default-members = ["."]
+
+# Identical to the engine's profile, and that is the point rather than a copy for
+# tidiness. Each of these packages is its own workspace root, so each carries its own
+# copy of the profile — and when they disagree, Cargo resolves the `dylib` dependency
+# against the profile it was built for, fails to find it, and every target reports
+# "can't find crate for `engine`". The three profiles here and the engine's must stay
+# the same line for line.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+# Unwinding matters once a dylib is loaded by a host: an aborting panic would take the
+# host process down instead of surfacing as an error.
+panic = "unwind"
+# Symbols kept. A crash in `engine.dll` with no symbols is a crash report that says
+# nothing, and the file size is paid for on purpose.
+strip = "none"
+
+[dependencies]
+# The engine is a `dylib`, and Cargo cannot put one of those in a workspace, so this is
+# a path dependency on a package that is its own workspace root rather than a member of
+# ours. It is why `cargo build` has to be run from here and the engine built first.
+engine = { path = "../.." }
+
+# The launcher owns the window and the frame loop, the way Source's launcher does
+# before it loads client.dll and server.dll.
+[[bin]]
+name = "real_engine_launcher"
+path = "src/main.rs"
+
+# A headless server binary, so a machine can host without a window.
+[[bin]]
+name = "real_engine_server"
+path = "src/server_main.rs"
+
+# A networked test game: hosts a server and connects a client to it, reporting
+# whether prediction stayed in step with the authoritative simulation.
+[[bin]]
+name = "network_test"
+path = "src/network_test.rs"
+
+# The map editor, a separate window onto the same engine.
+[[bin]]
+name = "map_editor"
+path = "src/bin/map_editor.rs"
+
+# The frame-capture tool, which renders a level from fixed angles and measures the
+# result, and the map converter. Both live in `src/bin`, so Cargo builds them without
+# being told; they are declared here only to name them in `--bin` help and to keep
+# them out of `cargo run`'s default target.
+[[bin]]
+name = "frame_stats"
+path = "src/bin/frame_stats.rs"
+
+[[bin]]
+name = "convert_map"
+path = "src/bin/convert_map.rs"

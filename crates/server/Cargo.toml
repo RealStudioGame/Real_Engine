@@ -1,0 +1,32 @@
+[package]
+name = "server"
+version = "0.1.0"
+edition = "2021"
+description = "Real Engine server module: the authoritative simulation and its C ABI"
+license = "MIT"
+
+# A cdylib because this is loaded at runtime by the launcher, the way Source loads
+# server.dll rather than linking it.
+[lib]
+name = "server"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+# A member of the launcher's workspace, stated here because the nearest ancestor
+# manifest is the engine's and that one is its own workspace root. Without this, Cargo
+# reads this package as belonging to the engine's empty workspace instead.
+[workspace]
+members = ["."]
+default-members = ["."]
+
+# Identical to the engine's profile — see `crates/client/Cargo.toml` for why a
+# mismatch makes the `dylib` dependency unresolvable.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "unwind"
+strip = "none"
+
+[dependencies]
+engine = { path = "../.." }
