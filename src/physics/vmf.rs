@@ -1,4 +1,4 @@
-﻿//! Valve Map Format: Source's own `.vmf`, parsed.
+//! Valve Map Format: Source's own `.vmf`, parsed.
 //!
 //! This is the format a real Source map is written in. Unlike the box-only `.map`
 //! this engine started with, a VMF brush is an intersection of half-spaces:
@@ -104,7 +104,8 @@ impl EntityKind {
     /// `trigger_` and `func_` cover almost everything, but the specific ones are
     /// listed first because a teleport and a lift are not the same thing.
     pub fn of(classname: &str) -> EntityKind {
-        match classname {
+        let normalized = classname.to_ascii_lowercase();
+        match normalized.as_str() {
             "worldspawn" => EntityKind::World,
             "func_button" => EntityKind::Button,
             "light" | "light_dynamic" => EntityKind::Light,
@@ -151,6 +152,9 @@ pub struct VmfFile {
     /// a lamp is what makes an outdoor level lit by a bulb floating somewhere above the
     /// map.
     pub sun: Option<MapSun>,
+    /// External Source material path for each renderer texture slot. Empty entries
+    /// keep the built-in palette. VMF brushes are assigned the matching slot as parsed.
+    pub material_names: Vec<String>,
     /// What was skipped, and why.
     ///
     /// A real map holds things this engine cannot represent - curved patches, and
@@ -514,9 +518,15 @@ pub fn parse(text: &str) -> Result<VmfFile, VmfError> {
     let mut reader = Reader::new(text);
     let mut entities = Vec::new();
     let mut warnings = Vec::new();
+    let mut material_slots: [Option<String>; crate::render::texture::MATERIAL_COUNT] =
+        std::array::from_fn(|_| None);
     while let Some(token) = reader.next_token()? {
         match token {
-            Token::Open => entities.push(entity(&mut reader, &mut warnings)?),
+            Token::Open => entities.push(entity(
+                &mut reader,
+                &mut warnings,
+                &mut material_slots,
+            )?),
             // A word at the top level is a header keyword, and every real map has
             // one: Hammer writes `versioninfo { ... }` before the first entity.
             // Refusing the file over it is what made a genuine Source map load
@@ -542,10 +552,60 @@ pub fn parse(text: &str) -> Result<VmfFile, VmfError> {
     if entities.is_empty() {
         return Err(VmfError::NoWorldspawn);
     }
+    // External VMF materials are first tagged with temporary indices above the
+    // renderer's 0..MATERIAL_COUNT range. Once every entity is parsed, reserve
+    // the palette slots actually used by built-in names, then place external
+    // materials into the remaining slots. Without this pass a custom material
+    // parsed before "brick" could claim slot 0 and silently replace every
+    // concrete surface in the same map.
+    let mut occupied_palette = [false; crate::render::texture::MATERIAL_COUNT];
+    for entity in &entities {
+        for brush in &entity.brushes {
+            let index = brush.material as usize;
+            if index < occupied_palette.len() {
+                occupied_palette[index] = true;
+            }
+        }
+    }
+
+    let mut material_names = vec![String::new(); crate::render::texture::MATERIAL_COUNT];
+    let mut remap = [None; crate::render::texture::MATERIAL_COUNT];
+    let mut free_slots = occupied_palette
+        .iter()
+        .enumerate()
+        .filter_map(|(index, occupied)| (!*occupied).then_some(index));
+    for (external_index, name) in material_slots.into_iter().enumerate() {
+        let Some(name) = name else { continue };
+        if let Some(renderer_slot) = free_slots.next() {
+            material_names[renderer_slot] = name;
+            remap[external_index] = Some(renderer_slot as u16);
+        } else {
+            warnings.push(format!(
+                "VMF has no free renderer material slot for '{}'; showing the built-in debug material",
+                name
+            ));
+            remap[external_index] = Some(8);
+        }
+    }
+
+    for entity in &mut entities {
+        for brush in &mut entity.brushes {
+            let temporary = brush.material as usize;
+            if temporary >= crate::render::texture::MATERIAL_COUNT {
+                let external_index = temporary - crate::render::texture::MATERIAL_COUNT;
+                brush.material = remap
+                    .get(external_index)
+                    .and_then(|slot| *slot)
+                    .unwrap_or(8);
+            }
+        }
+    }
+
     let mut file = VmfFile {
         entities,
         warnings,
         sun: None,
+        material_names,
     };
     // Read here rather than by every caller: the sun is part of what the file says, and
     // asking each reader to remember to look for it is how a map ends up lit by the wrong
@@ -555,7 +615,11 @@ pub fn parse(text: &str) -> Result<VmfFile, VmfError> {
 }
 
 /// Read one entity body, with the opening brace already consumed.
-fn entity(reader: &mut Reader<'_>, warnings: &mut Vec<String>) -> Result<Entity, VmfError> {
+fn entity(
+    reader: &mut Reader<'_>,
+    warnings: &mut Vec<String>,
+    material_slots: &mut [Option<String>; crate::render::texture::MATERIAL_COUNT],
+) -> Result<Entity, VmfError> {
     let mut out = Entity::default();
     let mut pending_key: Option<String> = None;
     let mut pending_keyword: Option<String> = None;
@@ -569,10 +633,10 @@ fn entity(reader: &mut Reader<'_>, warnings: &mut Vec<String>) -> Result<Entity,
             Some(Token::Word { text, quoted: true }) => {
                 if let Some(key) = pending_key.take() {
                     out.keys.insert(key.clone(), text.clone());
-                    if key == "classname" {
+                    if key.eq_ignore_ascii_case("classname") {
                         out.classname = text.clone();
                     }
-                    if key == "origin" {
+                    if key.eq_ignore_ascii_case("origin") {
                         out.origin = parse_origin(&text);
                     }
                 }
@@ -592,7 +656,10 @@ fn entity(reader: &mut Reader<'_>, warnings: &mut Vec<String>) -> Result<Entity,
                 let (planes, texture) = loose_brush(&[], reader);
                 let line = reader.line;
                 match brush_from(planes, &texture, line) {
-                    Ok(brush) => out.brushes.push(brush),
+                    Ok(mut brush) => {
+                        assign_source_material(&mut brush, &texture, material_slots, warnings);
+                        out.brushes.push(brush);
+                    }
                     Err(error) => warnings.push(error.to_string()),
                 }
             }
@@ -617,13 +684,21 @@ fn entity(reader: &mut Reader<'_>, warnings: &mut Vec<String>) -> Result<Entity,
                 // `connections` holds no geometry: it is how the entity talks to
                 // others. Hammer has used it instead of the `target` key since 2013,
                 // and a map that only has this form points at everything through it.
-                if keyword == "connections" {
+                if keyword.eq_ignore_ascii_case("connections") {
                     out.connections.extend(read_connections(reader)?);
                     continue;
                 }
                 let block = read_block(reader, &keyword)?;
                 match block.to_brush(&keyword) {
-                    Ok(Some(brush)) => out.brushes.push(brush),
+                    Ok(Some(mut brush)) => {
+                        assign_source_material(
+                            &mut brush,
+                            &block.material,
+                            material_slots,
+                            warnings,
+                        );
+                        out.brushes.push(brush);
+                    }
                     Ok(None) => {
                         if let Some(reason) = block.refusal(&keyword) {
                             warnings.push(reason);
@@ -775,13 +850,13 @@ impl Block {
         // points for a curved surface, and reading them as planes would describe
         // nonsense rather than nothing. It is reported before anything else so the
         // player is told the real reason instead of a complaint about planes.
-        if keyword.starts_with("patchDef") {
+        if keyword.to_ascii_lowercase().starts_with("patchdef") {
             return Err(format!(
                 "skipped {rows} patch row(s): this engine has no curved surfaces",
                 rows = self.rows
             ));
         }
-        if keyword == "model" {
+        if keyword.eq_ignore_ascii_case("model") {
             return Err(format!(
                 "skipped the {model} model: this engine has no model loading",
                 model = if self.material.is_empty() {
@@ -821,13 +896,13 @@ impl Block {
 
     /// Why the block produced nothing, when it is worth saying.
     fn refusal(&self, keyword: &str) -> Option<String> {
-        if keyword.starts_with("patchDef") {
+        if keyword.to_ascii_lowercase().starts_with("patchdef") {
             return Some(format!(
                 "skipped {rows} patch row(s): this engine has no curved surfaces",
                 rows = self.rows
             ));
         }
-        if keyword == "model" {
+        if keyword.eq_ignore_ascii_case("model") {
             return Some(format!(
                 "skipped a {} model: this engine has no model loading",
                 self.material
@@ -858,7 +933,7 @@ fn read_block(reader: &mut Reader<'_>, keyword: &str) -> Result<Block, VmfError>
             }
             Some(Token::Word { text, quoted: true }) => {
                 if let Some(key) = pending_key.take() {
-                    match key.as_str() {
+                    match key.to_ascii_lowercase().as_str() {
                         // A plane written as three points, which is how Hammer 3
                         // and every Quake-derived editor write one.
                         "plane" => {
@@ -899,7 +974,7 @@ fn read_block(reader: &mut Reader<'_>, keyword: &str) -> Result<Block, VmfError>
                         out.material = texture;
                     }
                 }
-                if keyword.starts_with("patchDef") {
+                if keyword.to_ascii_lowercase().starts_with("patchdef") {
                     out.rows += 1;
                 }
             }
@@ -1024,6 +1099,71 @@ fn plane_from(parts: [f32; 4]) -> Plane {
         (normal, parts[3])
     };
     Plane { normal, offset }
+}
+
+/// Keep the original VMF texture path and allocate a renderer slot for it.
+/// The texture array has a fixed 18 slots, so a map using more unique external
+/// materials reports the overflow instead of silently pretending it loaded them.
+fn assign_source_material(
+    brush: &mut Brush,
+    texture: &str,
+    slots: &mut [Option<String>; crate::render::texture::MATERIAL_COUNT],
+    warnings: &mut Vec<String>,
+) {
+    let normalized = texture.trim().replace('\\', "/");
+    if normalized.is_empty() {
+        return;
+    }
+    let normalized = if normalized
+        .get(..10)
+        .is_some_and(|head| head.eq_ignore_ascii_case("materials/"))
+    {
+        normalized[10..].to_string()
+    } else {
+        normalized
+    };
+    let normalized = normalized.trim_start_matches('/').to_string();
+    let lower = normalized.to_ascii_lowercase();
+    let normalized = if lower.ends_with(".vmt") || lower.ends_with(".vtf") {
+        normalized[..normalized.len() - 4].to_string()
+    } else {
+        normalized
+    };
+
+    // Palette tokens and Hammer tool surfaces are identifiers, not external art.
+    if !normalized.contains('/')
+        && crate::physics::map::MATERIAL_NAMES
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&normalized))
+    {
+        if let Some(index) = crate::physics::map::material_index(&normalized.to_ascii_lowercase()) {
+            brush.material = index;
+        }
+        return;
+    }
+    if normalized.to_ascii_lowercase().starts_with("tools/") {
+        return;
+    }
+
+    if let Some(index) = slots.iter().position(|old| {
+        old.as_deref()
+            .is_some_and(|old| old.eq_ignore_ascii_case(&normalized))
+    }) {
+        brush.material = (crate::render::texture::MATERIAL_COUNT + index) as u16;
+        return;
+    }
+    if let Some(index) = slots.iter().position(Option::is_none) {
+        slots[index] = Some(normalized);
+        // Temporary IDs keep custom names distinct from built-in palette IDs
+        // until parse() knows which palette slots are actually used.
+        brush.material = (crate::render::texture::MATERIAL_COUNT + index) as u16;
+    } else {
+        warnings.push(format!(
+            "VMF uses more than {} distinct external materials; extra material '{}' uses a palette fallback",
+            crate::render::texture::MATERIAL_COUNT,
+            normalized
+        ));
+    }
 }
 
 /// Turn planes into a brush, by finding the volume they enclose.
@@ -1358,6 +1498,27 @@ fn world(extra: &str) -> String {
         "// a test world\n{{\n\"classname\" \"worldspawn\"\n\"wad\" \"test.wad\"\n{CUBE}\n}}\n{extra}\n"
     )
 }
+
+    #[test]
+    fn external_material_path_is_kept_for_the_texture_loader() {
+        let file = parse(&world("" )).expect("should parse");
+        assert_eq!(file.material_names.len(), crate::render::texture::MATERIAL_COUNT);
+        assert_eq!(file.material_names[0], "concrete/wall");
+        assert_eq!(file.entities[0].brushes[0].material, 0);
+    }
+
+    #[test]
+    fn external_material_does_not_overwrite_a_palette_material_used_by_the_map() {
+        let custom = CUBE.replace("concrete/wall", "custom/wall");
+        let brick = CUBE.replace("concrete/wall", "brick");
+        let text = format!(
+            "{{\n\"classname\" \"worldspawn\"\n{custom}\n{brick}\n}}\n"
+        );
+        let file = parse(&text).expect("should parse both brushes");
+        assert_eq!(file.material_names[0], "custom/wall");
+        assert_eq!(file.entities[0].brushes[0].material, 0);
+        assert_eq!(file.entities[0].brushes[1].material, 1);
+    }
 
     #[test]
     fn a_world_with_one_box_parses() {

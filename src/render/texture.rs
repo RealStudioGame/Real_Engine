@@ -1,8 +1,9 @@
-﻿//! Procedural PBR texture generation.
+//! Procedural PBR texture generation.
 //!
-//! Every texture in the engine is generated here rather than loaded from a file, so
-//! the engine ships with no art assets and still has real surfaces. Each material
-//! produces the four maps a physically based shader needs:
+//! The renderer starts with deterministic procedural materials, can replace named
+//! slots with images decoded from Source `.VMT`/`.VTF` files, and uses an embedded
+//! red-and-black checkerboard for a missing external material. Each material
+//! produces the maps a physically based shader needs:
 //!
 //! | map        | meaning                                                      |
 //! |------------|--------------------------------------------------------------|
@@ -14,13 +15,15 @@
 //! Roughness and metallic are packed into one texture: roughness in red, metallic
 //! in blue. A real engine's ORM convention, and one less sampler.
 //!
-//! ## Why generate instead of load
+//! ## Procedural and Source materials
 //!
-//! Loading `.vtf` files would mean an art pipeline, a directory layout, and something
-//! to go wrong at load time. Generating means the maps are always present, always the
-//! right size, and always in agreement with each other вЂ” the normal map is computed
-//! from the same height field the albedo was, so they cannot disagree about where a
-//! brick edge is.
+//! The built-in palette is generated at runtime. External Source materials are resolved
+//! through `gameinfo.txt` search roots (`materials/name.vmt` -> `$basetexture` ->
+//! `materials/name.vtf`), then resized into the engine's fixed-size texture arrays.
+//! Missing or unsupported external textures use `MaterialMaps::missing`, which is
+//! generated entirely from Rust code and needs no image file. The current renderer has
+//! 18 material slots; VMF import assigns external materials to unused palette slots and
+//! reports when a map needs more simultaneous materials than the shader can hold.
 
 
 
@@ -202,11 +205,34 @@ fn material_roots() -> Vec<std::path::PathBuf> {
     roots
 }
 
+fn strip_ascii_prefix<'a>(value: &'a str, prefix: &str) -> &'a str {
+    if value
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    {
+        &value[prefix.len()..]
+    } else {
+        value
+    }
+}
+
 fn find_in_roots(roots: &[std::path::PathBuf], relative: &str) -> Option<std::path::PathBuf> {
-    let relative = relative.replace('\\', "/");
-    let relative = relative.trim_start_matches('/');
+    use std::path::Component;
+
+    let normalized = relative.replace('\\', "/");
+    let normalized = normalized.trim_start_matches('/');
+    // Material names come from map files. Never let a malformed VMF/VBSP path
+    // escape the configured game roots (including Windows drive prefixes).
+    if normalized.is_empty()
+        || normalized.contains(':')
+        || std::path::Path::new(normalized)
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return None;
+    }
     for root in roots {
-        let path = root.join(relative);
+        let path = root.join(normalized);
         if path.is_file() {
             return Some(path);
         }
@@ -223,7 +249,7 @@ fn load_material_image(
 
     let name = name.trim().replace('\\', "/");
     let name = name.trim_start_matches('/');
-    let name = name.strip_prefix("materials/").unwrap_or(name);
+    let name = strip_ascii_prefix(name, "materials/");
     if name.is_empty() {
         return None;
     }
@@ -239,7 +265,7 @@ fn load_material_image(
             if let Some(base) = material.basetexture() {
                 let base = base.replace('\\', "/");
                 let base = base.trim_start_matches('/');
-                let base = base.strip_prefix("materials/").unwrap_or(base);
+                let base = strip_ascii_prefix(base, "materials/");
                 let vtf_relative = if base.to_ascii_lowercase().ends_with(".vtf") {
                     base.to_string()
                 } else {
@@ -268,9 +294,9 @@ fn load_material_image(
 /// The material palette, with real art from the search path where it exists.
 ///
 /// `material_names` is [`crate::physics::map::MapData::material_names`]; entry
-/// `n` names the texture for slot `n`. A slot whose material cannot be found
-/// keeps the procedural surface, which is the fallback that makes a map with
-/// missing content still playable.
+/// `n` names the texture for slot `n`. A missing external material receives the
+/// built-in black-and-red checkerboard from [`MaterialMaps::missing`]. The
+/// palette's own short names keep their procedural materials.
 pub fn all_for_map(material_names: &[String]) -> Vec<MaterialMaps> {
     all_for_map_in(material_names, &material_roots())
 }
@@ -294,13 +320,48 @@ pub fn all_for_map_in(
         if name.trim().is_empty() {
             continue;
         }
-        if let Some(image) = load_material_image(name, roots) {
-            if let Some(replaced) = MaterialMaps::from_image(slot as u16, &image) {
-                maps[slot] = replaced;
+        if is_builtin_material_name(name) || is_non_rendered_tool_material(name) {
+            continue;
+        }
+        match load_material_image(name, roots)
+            .and_then(|image| MaterialMaps::from_image(slot as u16, &image))
+        {
+            Some(replaced) => maps[slot] = replaced,
+            None => {
+                crate::core::log::warning(&format!(
+                    "Source material '{name}' could not be loaded (missing VMT/VTF or unsupported VTF format); using the embedded red/black checkerboard"
+                ));
+                maps[slot] = MaterialMaps::missing();
             }
         }
     }
     maps
+}
+
+
+/// Stock palette names are identifiers, not external Source material paths.
+fn is_builtin_material_name(name: &str) -> bool {
+    let normalized = name.trim().replace('\\', "/");
+    let normalized = strip_ascii_prefix(&normalized, "materials/");
+    let lower = normalized.to_ascii_lowercase();
+    let normalized = if lower.ends_with(".vmt") || lower.ends_with(".vtf") {
+        &normalized[..normalized.len() - 4]
+    } else {
+        normalized
+    };
+    !normalized.contains('/')
+        && crate::physics::map::MATERIAL_NAMES
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(normalized))
+}
+
+/// Tool materials describe visibility/collision behaviour, not a missing art asset.
+/// The current brush renderer cannot hide individual faces, so do not paint these
+/// bookkeeping surfaces with the missing-texture checkerboard.
+fn is_non_rendered_tool_material(name: &str) -> bool {
+    let normalized = name.trim().replace('\\', "/").to_ascii_lowercase();
+    let normalized = strip_ascii_prefix(&normalized, "materials/");
+    normalized.starts_with("tools/")
 }
 
 /// The height field every other map is derived from.
@@ -1303,6 +1364,28 @@ fn a_brush_face_carries_texture_coordinates_that_span_a_tile() {
     }
 
     #[test]
+    fn a_missing_external_material_uses_the_embedded_red_black_checker() {
+        let root = std::env::temp_dir().join(format!(
+            "real_engine_missing_material_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("materials/custom")).expect("temp materials dir");
+
+        let maps = all_for_map_in(&["custom/not_installed".to_string()], std::slice::from_ref(&root));
+        assert_eq!(maps.len(), MATERIAL_COUNT);
+        assert_eq!(maps[0].albedo.len(), TEXTURE_SIZE * TEXTURE_SIZE);
+        // First checker cell is red; the next cell is black.
+        assert!(maps[0].albedo[0].r > 0.6);
+        assert_eq!(maps[0].albedo[0].g, 0.0);
+        assert_eq!(maps[0].albedo[32].r, 0.0);
+        assert_eq!(maps[0].albedo[32].g, 0.0);
+        assert_eq!(maps[0].albedo[32].b, 0.0);
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
     fn a_material_on_disk_replaces_the_procedural_slot() {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1349,6 +1432,63 @@ fn a_brush_face_carries_texture_coordinates_that_span_a_tile() {
 
         std::fs::remove_dir_all(&root).ok();
     }
+    #[test]
+    fn a_patch_vmt_resolves_its_include_and_loads_the_vtf() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "real_engine_vmt_vtf_patch_{}_{}",
+            std::process::id(),
+            stamp
+        ));
+        let materials = root.join("materials").join("test");
+        std::fs::create_dir_all(&materials).expect("the test tree is writable");
+        std::fs::write(
+            materials.join("base.vmt"),
+            "\"LightmappedGeneric\" { \"$basetexture\" \"test/wall\" }\n",
+        )
+        .expect("the base vmt is writable");
+        std::fs::write(
+            materials.join("wall.vmt"),
+            "\"patch\" { include \"materials/test/base.vmt\" }\n",
+        )
+        .expect("the patch vmt is writable");
+
+        let mut vtf = vec![0u8; 80 + 4 * 4 * 4];
+        vtf[0..4].copy_from_slice(b"VTF\0");
+        vtf[4..8].copy_from_slice(&7u32.to_le_bytes());
+        vtf[8..12].copy_from_slice(&2u32.to_le_bytes());
+        vtf[12..16].copy_from_slice(&80u32.to_le_bytes());
+        vtf[16..18].copy_from_slice(&4u16.to_le_bytes());
+        vtf[18..20].copy_from_slice(&4u16.to_le_bytes());
+        vtf[24..26].copy_from_slice(&1u16.to_le_bytes());
+        vtf[52..56].copy_from_slice(&0u32.to_le_bytes());
+        vtf[56] = 1;
+        for pixel in 0..16 {
+            let at = 80 + pixel * 4;
+            vtf[at + 2] = 255;
+            vtf[at + 3] = 255;
+        }
+        std::fs::write(materials.join("wall.vtf"), &vtf).expect("the vtf is writable");
+
+        // The VMF importer can hand us the Source-standard prefix. It must not
+        // become `materials/materials/...` during VMT/VTF lookup.
+        let maps = all_for_map_in(
+            &["MATERIALS/test/wall".to_string()],
+            std::slice::from_ref(&root),
+        );
+        assert_eq!(maps.len(), MATERIAL_COUNT);
+        assert!(
+            maps[0].albedo[0].b > 0.9,
+            "the blue VTF must load through the VMT patch include"
+        );
+        assert!(maps[0].albedo[0].r < 0.01);
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
 }
 
 

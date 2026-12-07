@@ -36,8 +36,9 @@ use windows::Win32::Graphics::Dxgi::{
         DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_UNKNOWN, DXGI_MODE_DESC, DXGI_MODE_SCALING_UNSPECIFIED,
         DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
     },
-    IDXGISwapChain, IDXGISwapChain1, DXGI_PRESENT_DO_NOT_WAIT, DXGI_SWAP_CHAIN_DESC,
-    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGIFactory, IDXGISwapChain, IDXGISwapChain1, DXGI_MWA_NO_WINDOW_CHANGES,
+    DXGI_PRESENT_DO_NOT_WAIT, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_CHAIN_FLAG,
+    DXGI_SWAP_EFFECT_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 
 use crate::math::{Mat4, Vec3};
@@ -443,7 +444,7 @@ impl RenderDevice {
         let mut out = RenderDevice {
             device: device.expect("device"),
             context: context.expect("context"),
-swap_chain: swap_chain.expect("swap chain"),
+            swap_chain: swap_chain.expect("swap chain"),
             back_buffer: None,
             rtv: None,
             depth: None,
@@ -452,6 +453,15 @@ swap_chain: swap_chain.expect("swap chain"),
             height: 0,
             frame_limiter: std::sync::Mutex::new(FrameLimiter::new()),
         };
+
+        // The window implements its own borderless fullscreen mode. Disable
+        // DXGI's default Alt+Enter mode switch so it cannot race our WM handler
+        // and unexpectedly put this window into exclusive fullscreen.
+        let factory: IDXGIFactory = unsafe { out.swap_chain.GetParent()? };
+        unsafe {
+            factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_WINDOW_CHANGES)?;
+        }
+
         out.build_targets(width, height)?;
         out.width = width;
         out.height = height;
@@ -482,17 +492,21 @@ swap_chain: swap_chain.expect("swap chain"),
             return Ok(());
         }
 
-        // SAFETY: the immediate context may hold references to the old buffers,
-        // so it must be flushed before ResizeBuffers.
-        unsafe { self.context.Flush() };
-
-        // The RTV holds a reference to the back buffer, so it has to go first.
+        // ResizeBuffers rejects *every* outstanding reference to buffer 0.
+        // The immediate context may still have the RTV bound from the previous
+        // frame, and `back_buffer` is also deliberately cached for readback and
+        // post-processing. Unbind the output first, then release both direct
+        // references (the texture and its view), and only then flush queued work.
+        // Merely flushing before dropping these references is not sufficient.
+        unsafe { self.context.OMSetRenderTargets(None, None) };
         self.rtv = None;
+        self.back_buffer = None;
         self.depth_view = None;
         self.depth = None;
+        unsafe { self.context.Flush() };
 
-        // SAFETY: no views reference the buffers any more, which is the
-        // documented precondition for ResizeBuffers.
+        // SAFETY: the immediate context is no longer binding the back buffer,
+        // and all application-owned references to it have been released.
         unsafe {
             self.swap_chain.ResizeBuffers(
                 0,
@@ -1165,7 +1179,6 @@ renderer
     }
 
     /// Generate and upload the PBR texture arrays.
-    /// Generate and upload the PBR texture arrays.
     ///
     /// Public because the staged loader in [`crate::loading`] calls it once
     /// the material list is complete; keeping it private would force the loader
@@ -1177,8 +1190,8 @@ renderer
 
     /// Generate and upload the PBR texture arrays, using the map's own art.
     ///
-    /// `material_names` names the texture behind each renderer slot; a slot
-    /// whose `.vmt`/`.vtf` cannot be found keeps its procedural surface.
+    /// `material_names` names the texture behind each renderer slot; a missing
+    /// or unsupported external `.vmt`/`.vtf` gets the embedded red/black checker.
     pub fn create_material_textures_for(
         &mut self,
         material_names: &[String],

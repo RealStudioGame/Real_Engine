@@ -1,4 +1,4 @@
-﻿//! Finding and loading a map, in any of the three formats.
+//! Finding and loading a map, in any of the three formats.
 //!
 //! A map ships as a `.vmf` (Source's own text format), as a `.map` (this engine's
 //! box-based text format) or as a `.bsp` (the binary of either). All three are
@@ -550,7 +550,7 @@ fn load_file(path: &Path) -> Option<(map::MapData, Source)> {
                 brushes,
                 lights,
                 surfaces: Vec::new(),
-                material_names: Vec::new(),
+                material_names: file.material_names.clone(),
                 named_materials: Vec::new(),
                 sun,
             };

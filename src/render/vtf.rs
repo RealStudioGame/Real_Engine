@@ -17,9 +17,9 @@
 //! | DXT1 / DXT1 with alpha | RGB, one-bit transparency |
 //! | DXT3 | explicit 4-bit alpha |
 //! | DXT5 | interpolated 8-bit alpha |
-//! | RGB888, BGR888 | 24-bit colour |
+//! | RGB888, BGR888, RGB/BGR bluescreen | 24-bit colour |
 //! | RGBA8888, BGRA8888, BGRX8888 | 32-bit colour |
-//! | A8, IA88 | alpha / luminance-alpha |
+//! | RGB565, BGR565, I8, IA88, A8 | packed colour / luminance / alpha |
 //!
 //! Everything else is refused by name rather than guessed at. A texture the
 //! engine cannot read becomes the procedural surface for its slot, which looks
@@ -46,7 +46,14 @@ impl Image {
     /// brick pattern from aliasing into noise when a 1024-wide wall becomes a
     /// 256-wide array slice.
     pub fn resize_square(&self, size: usize) -> Image {
-        if self.width == 0 || self.height == 0 || size == 0 {
+        let source_len = self.width.checked_mul(self.height).and_then(|n| n.checked_mul(4));
+        let target_len = size.checked_mul(size).and_then(|n| n.checked_mul(4));
+        if self.width == 0
+            || self.height == 0
+            || size == 0
+            || source_len.is_none_or(|needed| self.rgba.len() < needed)
+            || target_len.is_none()
+        {
             return Image::default();
         }
         if self.width == size && self.height == size {
@@ -82,7 +89,10 @@ impl Image {
 
     /// Luminance of one texel, 0..1, for deriving a normal map from real art.
     pub fn luminance(&self, x: usize, y: usize) -> f32 {
-        if self.width == 0 || self.height == 0 {
+        let Some(needed) = self.width.checked_mul(self.height).and_then(|n| n.checked_mul(4)) else {
+            return 0.5;
+        };
+        if self.width == 0 || self.height == 0 || self.rgba.len() < needed {
             return 0.5;
         }
         let x = x.min(self.width - 1);
@@ -100,6 +110,7 @@ impl Image {
 pub enum VtfError {
     TooShort { needed: usize, had: usize },
     BadMagic,
+    BadHeader,
     ZeroSize,
     UnsupportedFormat { format: u32 },
     TruncatedMip { needed: usize, had: usize },
@@ -112,7 +123,8 @@ impl std::fmt::Display for VtfError {
                 write!(f, ".vtf is too short: needed {needed} bytes, had {had}")
             }
             VtfError::BadMagic => write!(f, "not a .vtf file"),
-            VtfError::ZeroSize => write!(f, ".vtf has a zero dimension"),
+            VtfError::BadHeader => write!(f, ".vtf has an invalid or incomplete header/resource table"),
+            VtfError::ZeroSize => write!(f, ".vtf has a zero or unreasonable dimension"),
             VtfError::UnsupportedFormat { format } => {
                 write!(f, ".vtf uses unsupported image format {format}")
             }
@@ -125,81 +137,159 @@ impl std::fmt::Display for VtfError {
 
 impl std::error::Error for VtfError {}
 
-/// Read the top mip of frame zero.
+/// Read the top mip of frame zero, first cube face and first depth slice.
 pub fn read(bytes: &[u8]) -> Result<Image, VtfError> {
-    const HEADER: usize = 80;
-    if bytes.len() < HEADER {
-        return Err(VtfError::TooShort {
-            needed: HEADER,
-            had: bytes.len(),
-        });
+    const VTF_71_HEADER: usize = 64;
+    const VTF_72_HEADER: usize = 80;
+    const MAX_DIMENSION: usize = 16_384;
+    const MAX_DECODED_BYTES: usize = 128 * 1024 * 1024;
+    const MAX_FRAMES: usize = 2_048;
+    const MAX_DEPTH: usize = 2_048;
+    const MAX_RESOURCES: usize = 32;
+
+    if bytes.len() < VTF_71_HEADER {
+        return Err(VtfError::TooShort { needed: VTF_71_HEADER, had: bytes.len() });
     }
-    if bytes.get(..3) != Some(b"VTF") {
+    if bytes.get(..4) != Some(b"VTF\0") {
         return Err(VtfError::BadMagic);
     }
-    let header_size = u32_at(bytes, 12).unwrap_or(HEADER as u32) as usize;
+
+    let major = u32_at(bytes, 4).unwrap_or(0);
+    let minor = u32_at(bytes, 8).unwrap_or(0);
+    if major != 7 || minor > 5 {
+        return Err(VtfError::BadHeader);
+    }
+    let fixed_header = if minor >= 2 { VTF_72_HEADER } else { VTF_71_HEADER };
+    if bytes.len() < fixed_header {
+        return Err(VtfError::TooShort { needed: fixed_header, had: bytes.len() });
+    }
+
+    let header_size = u32_at(bytes, 12).ok_or(VtfError::BadHeader)? as usize;
+    if header_size < fixed_header || header_size > bytes.len() {
+        return Err(VtfError::BadHeader);
+    }
     let width = u16_at(bytes, 16).unwrap_or(0) as usize;
     let height = u16_at(bytes, 18).unwrap_or(0) as usize;
-    if width == 0 || height == 0 {
+    if width == 0 || height == 0 || width > MAX_DIMENSION || height > MAX_DIMENSION {
         return Err(VtfError::ZeroSize);
     }
+
+    let flags = u32_at(bytes, 20).unwrap_or(0);
     let frames = (u16_at(bytes, 24).unwrap_or(1) as usize).max(1);
+    if frames > MAX_FRAMES {
+        return Err(VtfError::BadHeader);
+    }
+    let first_frame = u16_at(bytes, 26).unwrap_or(0);
     let image_format = u32_at(bytes, 52).unwrap_or(u32::MAX);
-    let mip_count = (*bytes.get(56).unwrap_or(&1) as usize).clamp(1, 16);
+    let mip_count = *bytes.get(56).unwrap_or(&0) as usize;
     let low_format = u32_at(bytes, 57).unwrap_or(u32::MAX);
     let low_width = *bytes.get(61).unwrap_or(&0) as usize;
     let low_height = *bytes.get(62).unwrap_or(&0) as usize;
-    let num_resources = u32_at(bytes, 68).unwrap_or(0) as usize;
+    let depth = if minor >= 2 {
+        (u16_at(bytes, 63).unwrap_or(1) as usize).max(1)
+    } else {
+        1
+    };
+    if depth > MAX_DEPTH {
+        return Err(VtfError::BadHeader);
+    }
+    let maximum_mips = usize::BITS as usize - width.max(height).leading_zeros() as usize;
+    if mip_count == 0 || mip_count > 16 || mip_count > maximum_mips {
+        return Err(VtfError::BadHeader);
+    }
 
     let block = format_block(image_format)?;
 
-    // Version 7.3 and later point at the image data with a resource table.
-    // Older files put it directly after the low-resolution preview.
-    let mut data_offset = if header_size >= 64 && header_size <= bytes.len() {
-        header_size
-    } else {
-        HEADER
-    };
+    // 7.3+ stores resource entries directly after the fixed 80-byte header.
+    // The header_size includes that resource dictionary; the high-res entry
+    // contains an absolute file offset, so previews and other chunks need not
+    // be guessed or walked to find the image data.
+    let mut data_offset = header_size;
     let mut used_resource = false;
-    if num_resources > 0 && num_resources < 64 {
-        let table_end = HEADER + num_resources * 8;
-        if table_end <= bytes.len() {
-            for index in 0..num_resources {
-                let at = HEADER + index * 8;
-                let tag = *bytes.get(at).unwrap_or(&0);
-                if tag == 0x30 {
-                    if let Some(offset) = u32_at(bytes, at + 4) {
-                        data_offset = offset as usize;
-                        used_resource = true;
-                        break;
-                    }
+    if minor >= 3 {
+        let num_resources = u32_at(bytes, 68).ok_or(VtfError::BadHeader)? as usize;
+        if num_resources > MAX_RESOURCES {
+            return Err(VtfError::BadHeader);
+        }
+        let table_end = VTF_72_HEADER
+            .checked_add(num_resources.checked_mul(8).ok_or(VtfError::BadHeader)?)
+            .ok_or(VtfError::BadHeader)?;
+        if table_end > header_size || table_end > bytes.len() {
+            return Err(VtfError::BadHeader);
+        }
+        for index in 0..num_resources {
+            let at = VTF_72_HEADER + index * 8;
+            let tag_is_high_res = bytes
+                .get(at..at + 3)
+                .is_some_and(|tag| tag == b"\x30\x00\x00");
+            let flags = *bytes.get(at + 3).ok_or(VtfError::BadHeader)?;
+            // RSRCF_HAS_NO_DATA_CHUNK means the entry is only a marker.
+            if tag_is_high_res && flags & 0x02 == 0 {
+                data_offset = u32_at(bytes, at + 4).ok_or(VtfError::BadHeader)? as usize;
+                if data_offset < header_size || data_offset > bytes.len() {
+                    return Err(VtfError::BadHeader);
                 }
+                used_resource = true;
+                break;
             }
         }
-    }
-    if !used_resource && low_format != u32::MAX && low_width > 0 && low_height > 0 {
-        if let Some(low) = format_block(low_format).ok() {
-            data_offset = data_offset.saturating_add(mip_size(low_width, low_height, low));
+        if !used_resource {
+            return Err(VtfError::BadHeader);
         }
+    } else if low_format != u32::MAX && low_width > 0 && low_height > 0 {
+        let low = format_block(low_format)?;
+        data_offset = data_offset
+            .checked_add(mip_size(low_width, low_height, low))
+            .ok_or(VtfError::BadHeader)?;
     }
 
-    // Mips are stored smallest first, and every mip repeats for each frame.
+    // On disk, mip levels run smallest-to-largest, then each mip contains every
+    // frame, cube face and Z slice. Skip all of those before reading frame 0,
+    // face 0, slice 0 of the largest mip.
+    let faces = face_count(flags, minor, first_frame);
     for mip in (1..mip_count).rev() {
         let mip_w = (width >> mip).max(1);
         let mip_h = (height >> mip).max(1);
-        data_offset = data_offset.saturating_add(mip_size(mip_w, mip_h, block) * frames);
+        let mip_depth = (depth >> mip).max(1);
+        let per_slice = mip_size(mip_w, mip_h, block);
+        let mip_bytes = per_slice
+            .checked_mul(frames)
+            .and_then(|n| n.checked_mul(faces))
+            .and_then(|n| n.checked_mul(mip_depth))
+            .ok_or(VtfError::BadHeader)?;
+        data_offset = data_offset.checked_add(mip_bytes).ok_or(VtfError::BadHeader)?;
     }
 
-    let needed = mip_size(width, height, block);
-    if data_offset.saturating_add(needed) > bytes.len() {
-        return Err(VtfError::TruncatedMip {
-            needed: data_offset + needed,
-            had: bytes.len(),
-        });
+    let decoded_size = width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or(VtfError::BadHeader)?;
+    if decoded_size > MAX_DECODED_BYTES {
+        return Err(VtfError::BadHeader);
     }
-    let data = &bytes[data_offset..data_offset + needed];
-    let rgba = decode(width, height, block, data)?;
+    let needed = mip_size(width, height, block);
+    let end = data_offset.checked_add(needed).ok_or(VtfError::BadHeader)?;
+    if end > bytes.len() {
+        return Err(VtfError::TruncatedMip { needed: end, had: bytes.len() });
+    }
+    let rgba = decode(width, height, block, &bytes[data_offset..end])?;
     Ok(Image::new(width, height, rgba))
+}
+
+/// Number of image faces stored by a VTF cubemap.
+///
+/// Before VTF 7.5, `firstFrame == 0xffff` marks a legacy sphere-map face in
+/// addition to the six cube faces. The marker is easy to misread: ordinary
+/// cubemaps have six faces, the sentinel value means seven.
+fn face_count(flags: u32, minor: u32, first_frame: u16) -> usize {
+    const TEXTUREFLAGS_ENVMAP: u32 = 0x0000_4000;
+    if flags & TEXTUREFLAGS_ENVMAP == 0 {
+        1
+    } else if minor < 5 && first_frame == u16::MAX {
+        7
+    } else {
+        6
+    }
 }
 
 /// Data needed for one mip level of one frame.
@@ -240,6 +330,14 @@ enum ChannelOrder {
     Abgr,
     Rgb,
     Bgr,
+    Bgrx,
+    RgbBlueScreen,
+    BgrBlueScreen,
+    Luminance,
+    Alpha,
+    IntensityAlpha,
+    Rgb565,
+    Bgr565,
 }
 
 fn format_block(format: u32) -> Result<BlockFormat, VtfError> {
@@ -251,11 +349,17 @@ fn format_block(format: u32) -> Result<BlockFormat, VtfError> {
         0 => Ok(BlockFormat::Uncompressed { bytes: 4, order: ChannelOrder::Rgba }),
         1 => Ok(BlockFormat::Uncompressed { bytes: 4, order: ChannelOrder::Abgr }),
         11 => Ok(BlockFormat::Uncompressed { bytes: 4, order: ChannelOrder::Argb }),
-        12 | 16 => Ok(BlockFormat::Uncompressed { bytes: 4, order: ChannelOrder::Bgra }),
-        2 | 9 => Ok(BlockFormat::Uncompressed { bytes: 3, order: ChannelOrder::Rgb }),
-        3 | 10 => Ok(BlockFormat::Uncompressed { bytes: 3, order: ChannelOrder::Bgr }),
-        6 => Ok(BlockFormat::Uncompressed { bytes: 2, order: ChannelOrder::Rgba }),
-        8 => Ok(BlockFormat::Uncompressed { bytes: 1, order: ChannelOrder::Rgba }),
+        12 => Ok(BlockFormat::Uncompressed { bytes: 4, order: ChannelOrder::Bgra }),
+        16 => Ok(BlockFormat::Uncompressed { bytes: 4, order: ChannelOrder::Bgrx }),
+        2 => Ok(BlockFormat::Uncompressed { bytes: 3, order: ChannelOrder::Rgb }),
+        3 => Ok(BlockFormat::Uncompressed { bytes: 3, order: ChannelOrder::Bgr }),
+        9 => Ok(BlockFormat::Uncompressed { bytes: 3, order: ChannelOrder::RgbBlueScreen }),
+        10 => Ok(BlockFormat::Uncompressed { bytes: 3, order: ChannelOrder::BgrBlueScreen }),
+        4 => Ok(BlockFormat::Uncompressed { bytes: 2, order: ChannelOrder::Rgb565 }),
+        5 => Ok(BlockFormat::Uncompressed { bytes: 1, order: ChannelOrder::Luminance }),
+        6 => Ok(BlockFormat::Uncompressed { bytes: 2, order: ChannelOrder::IntensityAlpha }),
+        8 => Ok(BlockFormat::Uncompressed { bytes: 1, order: ChannelOrder::Alpha }),
+        17 => Ok(BlockFormat::Uncompressed { bytes: 2, order: ChannelOrder::Bgr565 }),
         other => Err(VtfError::UnsupportedFormat { format: other }),
     }
 }
@@ -282,31 +386,54 @@ fn decode(
             for pixel in 0..width * height {
                 let at = pixel * bytes;
                 let dst = pixel * 4;
-                let (r, g, b, a) = match bytes {
-                    4 => {
-                        let value = &data[at..at + 4];
-                        match order {
-                            ChannelOrder::Rgba => (value[0], value[1], value[2], value[3]),
-                            ChannelOrder::Bgra => (value[2], value[1], value[0], value[3]),
-                            ChannelOrder::Argb => (value[1], value[2], value[3], value[0]),
-                            ChannelOrder::Abgr => (value[3], value[2], value[1], value[0]),
-                            _ => (value[0], value[1], value[2], value[3]),
-                        }
-                    }
-                    3 => {
-                        if matches!(order, ChannelOrder::Bgr) {
-                            (data[at + 2], data[at + 1], data[at], 255)
+                let (r, g, b, a) = match order {
+                    ChannelOrder::Rgb565 | ChannelOrder::Bgr565 => {
+                        let packed = u16::from_le_bytes([data[at], data[at + 1]]);
+                        let rgb = expand565(packed);
+                        if matches!(order, ChannelOrder::Bgr565) {
+                            (rgb[2], rgb[1], rgb[0], 255)
                         } else {
-                            (data[at], data[at + 1], data[at + 2], 255)
+                            (rgb[0], rgb[1], rgb[2], 255)
                         }
                     }
-                    2 => {
+                    ChannelOrder::Luminance => {
+                        let l = data[at];
+                        (l, l, l, 255)
+                    }
+                    ChannelOrder::Alpha => (255, 255, 255, data[at]),
+                    ChannelOrder::IntensityAlpha => {
                         let l = data[at];
                         (l, l, l, data[at + 1])
                     }
-                    _ => {
-                        let a = data[at];
-                        (a, a, a, a)
+                    ChannelOrder::Rgba => {
+                        let v = &data[at..at + 4];
+                        (v[0], v[1], v[2], v[3])
+                    }
+                    ChannelOrder::Bgra => {
+                        let v = &data[at..at + 4];
+                        (v[2], v[1], v[0], v[3])
+                    }
+                    ChannelOrder::Bgrx => {
+                        let v = &data[at..at + 4];
+                        (v[2], v[1], v[0], 255)
+                    }
+                    ChannelOrder::Argb => {
+                        let v = &data[at..at + 4];
+                        (v[1], v[2], v[3], v[0])
+                    }
+                    ChannelOrder::Abgr => {
+                        let v = &data[at..at + 4];
+                        (v[3], v[2], v[1], v[0])
+                    }
+                    ChannelOrder::Rgb => (data[at], data[at + 1], data[at + 2], 255),
+                    ChannelOrder::Bgr => (data[at + 2], data[at + 1], data[at], 255),
+                    ChannelOrder::RgbBlueScreen => {
+                        let (r, g, b) = (data[at], data[at + 1], data[at + 2]);
+                        (r, g, b, if r == 0 && g == 0 && b == 255 { 0 } else { 255 })
+                    }
+                    ChannelOrder::BgrBlueScreen => {
+                        let (r, g, b) = (data[at + 2], data[at + 1], data[at]);
+                        (r, g, b, if r == 0 && g == 0 && b == 255 { 0 } else { 255 })
                     }
                 };
                 out[dst] = r;
@@ -512,6 +639,8 @@ mod tests {
     fn an_uncompressed_vtf_reads_its_top_mip() {
         let mut bytes = vec![0u8; 80 + 4 * 4 * 4];
         bytes[0..3].copy_from_slice(b"VTF");
+        bytes[4..8].copy_from_slice(&7u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
         bytes[12..16].copy_from_slice(&80u32.to_le_bytes());
         bytes[16..18].copy_from_slice(&4u16.to_le_bytes());
         bytes[18..20].copy_from_slice(&4u16.to_le_bytes());
@@ -527,6 +656,116 @@ mod tests {
         assert_eq!((image.width, image.height), (4, 4));
         assert_eq!(image.rgba[0], 255);
         assert_eq!(image.rgba[3], 255);
+    }
+
+    #[test]
+    fn a_vtf_73_uses_the_high_resolution_resource_offset() {
+        let mut bytes = vec![0u8; 88 + 4 * 4 * 4];
+        bytes[0..3].copy_from_slice(b"VTF");
+        bytes[4..8].copy_from_slice(&7u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&3u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&88u32.to_le_bytes());
+        bytes[16..18].copy_from_slice(&4u16.to_le_bytes());
+        bytes[18..20].copy_from_slice(&4u16.to_le_bytes());
+        bytes[24..26].copy_from_slice(&1u16.to_le_bytes());
+        bytes[52..56].copy_from_slice(&0u32.to_le_bytes());
+        bytes[56] = 1;
+        bytes[57..61].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[68..72].copy_from_slice(&1u32.to_le_bytes());
+        bytes[80..83].copy_from_slice(&[0x30, 0, 0]);
+        bytes[83] = 0;
+        bytes[84..88].copy_from_slice(&88u32.to_le_bytes());
+        bytes[88] = 12;
+        bytes[89] = 34;
+        bytes[90] = 56;
+        bytes[91] = 255;
+
+        let image = read(&bytes).expect("resource points at high-res image");
+        assert_eq!(&image.rgba[..4], &[12, 34, 56, 255]);
+    }
+
+    #[test]
+    fn a_vtf_72_skips_its_smaller_mip_before_reading_the_top_mip() {
+        let mut bytes = vec![0u8; 80 + 2 * 2 * 4 + 4 * 4 * 4];
+        bytes[0..3].copy_from_slice(b"VTF");
+        bytes[4..8].copy_from_slice(&7u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&80u32.to_le_bytes());
+        bytes[16..18].copy_from_slice(&4u16.to_le_bytes());
+        bytes[18..20].copy_from_slice(&4u16.to_le_bytes());
+        bytes[24..26].copy_from_slice(&1u16.to_le_bytes());
+        bytes[52..56].copy_from_slice(&0u32.to_le_bytes());
+        bytes[56] = 2;
+        bytes[57..61].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[63..65].copy_from_slice(&1u16.to_le_bytes());
+        let top = 80 + 2 * 2 * 4;
+        bytes[top..top + 4].copy_from_slice(&[99, 88, 77, 255]);
+
+        let image = read(&bytes).expect("mip chain decodes");
+        assert_eq!(&image.rgba[..4], &[99, 88, 77, 255]);
+    }
+
+    #[test]
+    fn i8_decodes_as_greyscale_and_a8_as_white_with_alpha() {
+        let grey = decode(1, 1, format_block(5).unwrap(), &[73]).expect("I8 decodes");
+        assert_eq!(grey, vec![73, 73, 73, 255]);
+        let alpha = decode(1, 1, format_block(8).unwrap(), &[91]).expect("A8 decodes");
+        assert_eq!(alpha, vec![255, 255, 255, 91]);
+    }
+
+    #[test]
+    fn bgrx_ignores_the_unused_x_channel() {
+        let rgba = decode(1, 1, format_block(16).unwrap(), &[10, 20, 30, 0]).expect("BGRX decodes");
+        assert_eq!(rgba, vec![30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn blue_screen_rgb_vtf_makes_the_blue_key_transparent() {
+        let rgba = decode(2, 1, format_block(9).unwrap(), &[0, 0, 255, 12, 34, 56])
+            .expect("RGB blue-screen decodes");
+        assert_eq!(&rgba[..4], &[0, 0, 255, 0]);
+        assert_eq!(&rgba[4..], &[12, 34, 56, 255]);
+    }
+
+    #[test]
+    fn legacy_cubemaps_count_the_seventh_face_only_for_the_spheremap_marker() {
+        const ENVMAP: u32 = 0x0000_4000;
+        assert_eq!(face_count(0, 4, u16::MAX), 1);
+        assert_eq!(face_count(ENVMAP, 4, 0), 6);
+        assert_eq!(face_count(ENVMAP, 4, u16::MAX), 7);
+        assert_eq!(face_count(ENVMAP, 5, u16::MAX), 6);
+    }
+
+    #[test]
+    fn a_signature_must_include_the_null_terminator() {
+        let mut bytes = vec![0u8; 80];
+        bytes[..4].copy_from_slice(b"VTFx");
+        assert_eq!(read(&bytes), Err(VtfError::BadMagic));
+    }
+
+    #[test]
+    fn a_mip_count_that_cannot_fit_the_texture_is_refused() {
+        let mut bytes = vec![0u8; 80 + 4 * 4 * 4];
+        bytes[..4].copy_from_slice(b"VTF\0");
+        bytes[4..8].copy_from_slice(&7u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&80u32.to_le_bytes());
+        bytes[16..18].copy_from_slice(&4u16.to_le_bytes());
+        bytes[18..20].copy_from_slice(&4u16.to_le_bytes());
+        bytes[24..26].copy_from_slice(&1u16.to_le_bytes());
+        bytes[52..56].copy_from_slice(&0u32.to_le_bytes());
+        bytes[56] = 4;
+        assert_eq!(read(&bytes), Err(VtfError::BadHeader));
+    }
+
+    #[test]
+    fn a_header_with_an_invalid_size_is_refused() {
+        let mut bytes = vec![0u8; 80];
+        bytes[0..3].copy_from_slice(b"VTF");
+        bytes[4..8].copy_from_slice(&7u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&12u32.to_le_bytes());
+        assert_eq!(read(&bytes), Err(VtfError::BadHeader));
     }
 
     #[test]

@@ -17,7 +17,7 @@
 //! shader this engine uses does not have a Source shader's parameters, so the
 //! base texture is the honest intersection of the two material systems.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::core::keyvalues::{self, Block, KvError};
 
@@ -76,7 +76,8 @@ pub fn parse(text: &str) -> Result<Vmt, KvError> {
 /// Read a `.vmt` from disk.
 pub fn read(path: &Path) -> Result<Vmt, String> {
     let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    parse(&text).map_err(|error| format!("{}: {error}", path.display()))
+    parse(text.trim_start_matches('\u{feff}'))
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// Follow a `patch` material to the file it includes.
@@ -99,16 +100,34 @@ pub fn resolve_patch(_path: &Path, vmt: &Vmt, roots: &[PathBuf]) -> Result<Vmt, 
         };
         let include = include.replace('\\', "/");
         let relative = include.trim_start_matches('/');
-        let relative = relative.strip_prefix("materials/").unwrap_or(relative);
+        let relative = if relative
+            .get(..10)
+            .is_some_and(|head| head.eq_ignore_ascii_case("materials/"))
+        {
+            &relative[10..]
+        } else {
+            relative
+        };
+        let with_extension = if relative.to_ascii_lowercase().ends_with(".vmt") {
+            relative.to_string()
+        } else {
+            format!("{relative}.vmt")
+        };
         let candidates = [
             relative.to_string(),
-            format!("{relative}.vmt"),
-            format!("materials/{relative}.vmt"),
+            with_extension.clone(),
+            format!("materials/{with_extension}"),
         ];
         let mut next_path = None;
         for root in roots {
             for candidate in &candidates {
-                let candidate = root.join(candidate);
+                let relative = Path::new(candidate);
+                if candidate.contains(':')
+                    || relative.components().any(|part| !matches!(part, Component::Normal(_)))
+                {
+                    continue;
+                }
+                let candidate = root.join(relative);
                 if candidate.is_file() {
                     next_path = Some(candidate);
                     break;
@@ -121,31 +140,64 @@ pub fn resolve_patch(_path: &Path, vmt: &Vmt, roots: &[PathBuf]) -> Result<Vmt, 
         let Some(next_path) = next_path else {
             return Ok(current);
         };
-        // A patch without an explicit base texture inherits the included
-        // material's; the include's own keys are the base and this file's keys
-        // override them. Source's `get` keeps the first value for a key, so the
-        // override has to remove the base entry rather than append after it.
+
+        // The included material is the base. Source's `insert` only adds keys
+        // that are not present, while `replace` overwrites existing keys. Direct
+        // values on the patch root are treated as replacements as well.
         let mut base = read(&next_path)?;
-        for entry in current.block.entries {
-            match entry {
-                keyvalues::Entry::Value { key, value } => {
-                    if key.eq_ignore_ascii_case("include") {
-                        continue;
-                    }
-                    base.block.entries.retain(|existing| match existing {
-                        keyvalues::Entry::Value { key: old, .. } => {
-                            !old.eq_ignore_ascii_case(&key)
-                        }
-                        keyvalues::Entry::Block { .. } => true,
-                    });
-                    base.block.entries.push(keyvalues::Entry::Value { key, value });
-                }
-                other => base.block.entries.push(other),
-            }
-        }
+        apply_patch(&mut base.block, &current.block);
         current = base;
     }
-    Ok(current)
+    if current.is_patch() {
+        Err("VMT patch include chain exceeds 8 files or contains a cycle".to_string())
+    } else {
+        Ok(current)
+    }
+}
+
+fn apply_patch(base: &mut Block, patch: &Block) {
+    for entry in &patch.entries {
+        match entry {
+            keyvalues::Entry::Value { key, value } => {
+                if !key.eq_ignore_ascii_case("include") {
+                    set_value(base, key, value, true);
+                }
+            }
+            keyvalues::Entry::Block { key, block } if key.eq_ignore_ascii_case("replace") => {
+                for (key, value) in block.values() {
+                    set_value(base, key, value, true);
+                }
+            }
+            keyvalues::Entry::Block { key, block } if key.eq_ignore_ascii_case("insert") => {
+                for (key, value) in block.values() {
+                    set_value(base, key, value, false);
+                }
+            }
+            // Proxy and shader-specific child blocks are outside the subset used
+            // by the renderer. Keep an existing included block untouched.
+            keyvalues::Entry::Block { .. } => {}
+        }
+    }
+}
+
+fn set_value(base: &mut Block, key: &str, value: &str, replace: bool) {
+    let exists = base.entries.iter().any(|entry| match entry {
+        keyvalues::Entry::Value { key: old, .. } => old.eq_ignore_ascii_case(key),
+        keyvalues::Entry::Block { .. } => false,
+    });
+    if exists && !replace {
+        return;
+    }
+    if replace {
+        base.entries.retain(|entry| match entry {
+            keyvalues::Entry::Value { key: old, .. } => !old.eq_ignore_ascii_case(key),
+            keyvalues::Entry::Block { .. } => true,
+        });
+    }
+    base.entries.push(keyvalues::Entry::Value {
+        key: key.to_string(),
+        value: value.to_string(),
+    });
 }
 
 #[cfg(test)]
@@ -174,6 +226,28 @@ mod tests {
         let vmt = parse(r#""VertexLitGeneric" { "$BaseTexture" "wood/plank" }"#)
             .expect("parses");
         assert_eq!(vmt.basetexture(), Some("wood/plank"));
+    }
+
+    #[test]
+    fn a_patch_applies_replace_and_insert_blocks_to_its_base_material() {
+        let root = std::env::temp_dir().join(format!("real_engine_vmt_patch_{}", std::process::id()));
+        let materials = root.join("materials/test");
+        std::fs::create_dir_all(&materials).expect("create materials tree");
+        std::fs::write(
+            materials.join("base.vmt"),
+            r#""LightmappedGeneric" { "$basetexture" "test/old" "$surfaceprop" "concrete" }"#,
+        ).expect("write base material");
+        std::fs::write(
+            materials.join("patch.vmt"),
+            r#""patch" { include "materials/test/base.vmt" replace { "$basetexture" "test/new" } insert { "$detail" "test/detail" } }"#,
+        ).expect("write patch material");
+        let patch = read(&materials.join("patch.vmt")).expect("read patch");
+        let resolved = resolve_patch(&materials.join("patch.vmt"), &patch, std::slice::from_ref(&root))
+            .expect("resolve patch");
+        assert_eq!(resolved.basetexture(), Some("test/new"));
+        assert_eq!(resolved.key("$surfaceprop"), Some("concrete"));
+        assert_eq!(resolved.key("$detail"), Some("test/detail"));
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

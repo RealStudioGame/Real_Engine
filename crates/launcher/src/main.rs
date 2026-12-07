@@ -749,7 +749,10 @@ fn main() -> Result<(), String> {
     }
 
     loop {
-        if window.take_events().quit || take_quit() {
+        // Do not drain the event snapshot here: resize/focus events raised by
+        // SetWindowPos during a fullscreen transition must survive until the
+        // normal event handling near the end of this frame.
+        if window.events().quit || take_quit() {
             break;
         }
 
@@ -992,6 +995,10 @@ fn main() -> Result<(), String> {
             renderer
                 .resize(w, h)
                 .context("resizing the swap chain for fullscreen")?;
+            // The local dimensions also drive HUD placement and overlay clips;
+            // updating only the renderer leaves those at the old window size.
+            width = w;
+            height = h;
         }
         if events.deactivated {
             if let Some(mut held) = lock.take() {

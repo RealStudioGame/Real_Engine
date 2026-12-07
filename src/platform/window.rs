@@ -531,7 +531,9 @@ WM_KILLFOCUS | WM_ACTIVATEAPP => {
             // F11 and Alt+Enter are the two shortcuts every Windows game
             // honours. Handled here rather than in the game loop because the
             // console may swallow the typed key before the loop sees it.
-            if vk == 0x7A || (vk == 0x0D && modifiers.contains(&VK_MENU.0)) {
+            if !is_key_repeat(lparam)
+                && (vk == 0x7A || (vk == 0x0D && modifiers.contains(&VK_MENU.0)))
+            {
                 events.toggle_fullscreen = true;
             }
         }
@@ -599,5 +601,26 @@ fn mouse_index_of(msg: u32) -> u32 {
         WM_LBUTTONDOWN | WM_LBUTTONUP => 0,
         WM_MBUTTONDOWN | WM_MBUTTONUP => 1,
         _ => 2,
+    }
+}
+
+/// The 30th bit of WM_KEYDOWN/WM_SYSKEYDOWN lParam is set for auto-repeat.
+#[inline]
+fn is_key_repeat(lparam: LPARAM) -> bool {
+    (lparam.0 as u32 & (1 << 30)) != 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_key_repeat, LPARAM};
+
+    #[test]
+    fn initial_key_down_is_not_a_repeat() {
+        assert!(!is_key_repeat(LPARAM(0)));
+    }
+
+    #[test]
+    fn auto_repeated_key_down_is_detected() {
+        assert!(is_key_repeat(LPARAM(1 << 30)));
     }
 }
