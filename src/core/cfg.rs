@@ -1,4 +1,4 @@
-﻿//! Command files: `autoexec.cfg` and everything `exec` can reach.
+//! Command files: `autoexec.cfg` and everything `exec` can reach.
 //!
 //! Source runs `autoexec.cfg` at startup and lets any config file call another,
 //! so a player can keep `autoexec.cfg` short and split settings across files. That
@@ -53,7 +53,9 @@ pub fn with_extension(name: &str) -> String {
 /// directory finds the files that were just edited.
 pub fn search_directories() -> Vec<PathBuf> {
     let mut directories = Vec::new();
-    if let Some(exe) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf))
+    if let Some(exe) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
     {
         for name in CONFIG_DIRECTORIES {
             let candidate = exe.join(name);
@@ -243,7 +245,7 @@ pub fn save(sys: &CvarSystem) -> Result<String, String> {
 /// the machine it runs on rather than checking anything.
 pub fn save_to(directory: &Path, sys: &CvarSystem) -> Result<String, String> {
     use crate::core::commands::say;
-    use crate::core::cvar::{ConVar, CVarFlags};
+    use crate::core::cvar::{CVarFlags, ConVar};
     use crate::core::LineKind;
 
     std::fs::create_dir_all(directory)
@@ -339,7 +341,10 @@ pub fn register_commands() {
         "Runs autoexec.cfg, or reports that there is none",
         CVarFlags::NONE,
         |sys, _| match run_autoexec_in(sys) {
-            Some(outcome) => say(format!("autoexec: {} line(s)", outcome.ran), crate::core::LineKind::Echo),
+            Some(outcome) => say(
+                format!("autoexec: {} line(s)", outcome.ran),
+                crate::core::LineKind::Echo,
+            ),
             None => say("No autoexec.cfg found", crate::core::LineKind::Echo),
         },
     );
@@ -464,7 +469,10 @@ mod tests {
     #[test]
     fn a_failing_line_does_not_stop_the_file() {
         let dir = Dir::new("keeps_going");
-        let file = dir.write("bad.cfg", "nonsense\nsensitivity 5\nalso_nonsense\nfov 90\n");
+        let file = dir.write(
+            "bad.cfg",
+            "nonsense\nsensitivity 5\nalso_nonsense\nfov 90\n",
+        );
         let mut seen = Vec::new();
         let outcome = exec_with(file.to_str().unwrap(), 0, |line| {
             seen.push(line.to_string());
@@ -490,8 +498,8 @@ mod tests {
     fn nesting_too_deep_is_refused_rather_than_recursing() {
         let dir = Dir::new("toodeep");
         let file = dir.write("loop.cfg", "fov 90\n");
-        let error = exec_with(file.to_str().unwrap(), MAX_DEPTH, |_| true)
-            .expect_err("should refuse");
+        let error =
+            exec_with(file.to_str().unwrap(), MAX_DEPTH, |_| true).expect_err("should refuse");
         assert!(error.contains("exec"), "{error}");
         assert!(error.contains("itself"), "{error}");
     }
@@ -556,7 +564,10 @@ mod tests {
         let directories = search_directories();
         // The working directory is always searched last, so a file edited in the
         // build directory wins over a stale copy beside the binary.
-        assert!(directories.last().map(|d| d.as_os_str() == ".").unwrap_or(false));
+        assert!(directories
+            .last()
+            .map(|d| d.as_os_str() == ".")
+            .unwrap_or(false));
         assert!(directories.len() >= 2, "{directories:?}");
     }
 
@@ -601,7 +612,10 @@ mod tests {
             !body.contains("sensitivity"),
             "an unchanged setting should not be written:\n{body}"
         );
-        assert!(body.starts_with("//"), "the file should say what wrote it:\n{body}");
+        assert!(
+            body.starts_with("//"),
+            "the file should say what wrote it:\n{body}"
+        );
     }
 
     #[test]

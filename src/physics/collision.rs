@@ -66,7 +66,7 @@ impl CollisionWorld {
         &self.brushes
     }
 
-/// Replace the dynamic collider list (called once per server tick).
+    /// Replace the dynamic collider list (called once per server tick).
     ///
     /// Takes `&mut Vec` and empties it rather than taking it by value, because this is
     /// on the per-tick path and a by-value signature quietly loses the caller's buffer:
@@ -103,7 +103,7 @@ impl CollisionWorld {
         self.brushes.is_empty()
     }
 
-/// Test a hull placed at `pos` against the world.
+    /// Test a hull placed at `pos` against the world.
     pub fn point_solid(&self, pos: Vec3, hull: Hull) -> bool {
         let h = hull.translated(pos);
         self.box_solid(Aabb::new(h.mins, h.maxs))
@@ -134,7 +134,7 @@ impl CollisionWorld {
     pub fn point_contents(&self, p: Vec3) -> Contents {
         let mut acc = crate::physics::trace::CONTENTS_EMPTY;
         for b in &self.brushes {
-            if b.bounds.contains_point(p) {
+            if brush_contains_point(b, p) {
                 acc |= b.contents;
             }
         }
@@ -212,7 +212,7 @@ impl CollisionWorld {
         let sweep = Aabb::new(ray.start.min(ray.end), ray.start.max(ray.end))
             .expanded(hull_size + Vec3::splat(1.0));
 
-// Broad phase. The BSP narrows a trace to the leaves the ray crosses,
+        // Broad phase. The BSP narrows a trace to the leaves the ray crosses,
         // which beats sweeping a uniform grid over the whole map; the grid stays
         // as the fallback because it also covers the dynamic colliders and needs
         // no build step.
@@ -231,23 +231,26 @@ impl CollisionWorld {
 
             for &bi in candidates.iter() {
                 let brush = &self.brushes[bi as usize];
-                if ray.ignore_triggers && brush.contents & crate::physics::trace::CONTENTS_TRIGGER != 0 {
+                if ray.ignore_triggers
+                    && brush.contents & crate::physics::trace::CONTENTS_TRIGGER != 0
+                {
                     continue;
                 }
-                if ray.ignore_debris && brush.contents & crate::physics::trace::CONTENTS_DEBRIS != 0 {
+                if ray.ignore_debris && brush.contents & crate::physics::trace::CONTENTS_DEBRIS != 0
+                {
                     continue;
                 }
                 if !blocks_for(brush.contents, ray, filter_sight) {
                     continue;
                 }
 
-                if let Some((t, normal)) = sweep_hull(ray, brush.bounds, hull) {
+                if let Some((t, normal)) = sweep_brush(ray, brush, hull) {
                     if t < trace.fraction {
                         trace.fraction = t.clamp(ray.fraction.start, ray.fraction.end);
                         trace.endpos = ray.point_at(trace.fraction);
                         trace.plane = Plane {
                             normal,
-                            dist: normal.dot(brush.bounds.center()),
+                            dist: brush_plane_distance(brush, normal),
                         };
                         trace.impact_point = trace.endpos;
                         trace.contents = brush.contents;
@@ -269,7 +272,7 @@ impl CollisionWorld {
             for &bi in candidates.iter() {
                 let brush = &self.brushes[bi as usize];
                 if blocks_for(brush.contents, ray, filter_sight)
-                    && brush.bounds.overlaps(&origin_box)
+                    && brush_overlaps_box(brush, &origin_box)
                 {
                     trace.startsolid = true;
                     trace.allsolid = true;
@@ -308,7 +311,7 @@ impl CollisionWorld {
                     };
                     trace.impact_point = trace.endpos;
                     trace.contents = *contents;
-trace.entity = Some(*eid);
+                    trace.entity = Some(*eid);
                 }
             }
         }
@@ -350,17 +353,18 @@ trace.entity = Some(*eid);
         }
     }
 
-/// Whether a spawn point has a floor under it, using the engine's own definition of how
+    /// Whether a spawn point has a floor under it, using the engine's own definition of how
     /// far that may be.
     ///
     /// The editor and the game both ask "will a player arriving here fall forever?", and
     /// they have to agree: an editor that warns about a map the engine is happy with is a
     /// bug in the editor.
     pub fn spawn_has_ground(&self, spawn: Vec3, hull: Hull) -> bool {
-        self.ground_below(spawn, hull, SPAWN_FALL_DISTANCE).is_some()
+        self.ground_below(spawn, hull, SPAWN_FALL_DISTANCE)
+            .is_some()
     }
 
-/// Any blocking brush overlapping `b`.
+    /// Any blocking brush overlapping `b`.
     ///
     /// The candidate list comes from a pooled buffer rather than a fresh `Vec`: this
     /// sits under `point_solid`, which the NPC walk calls twice per candidate step
@@ -393,7 +397,7 @@ trace.entity = Some(*eid);
                 } else {
                     blocks_sight(brush.contents)
                 };
-                blocks && brush.bounds.overlaps(b)
+                blocks && brush_overlaps_box(brush, b)
             })
         });
         solid || self.dynamic_overlaps(b, player_blocking, ignore)
@@ -403,12 +407,7 @@ trace.entity = Some(*eid);
     ///
     /// A flat walk rather than a broadphase query, because there are a handful of
     /// movers and indexing them would cost more than the loop it replaced.
-    fn dynamic_overlaps(
-        &self,
-        b: &Aabb,
-        player_blocking: bool,
-        ignore: Option<EntityId>,
-    ) -> bool {
+    fn dynamic_overlaps(&self, b: &Aabb, player_blocking: bool, ignore: Option<EntityId>) -> bool {
         self.dynamic.iter().any(|(id, aabb, contents)| {
             if ignore == Some(*id) {
                 // Somebody's own body is not in their way.
@@ -429,6 +428,109 @@ trace.entity = Some(*eid);
 /// Sight traces stop at anything opaque to bullets and eyes; movement traces stop
 /// only at geometry that blocks a hull. Trigger and debris masks are applied on
 /// top, so a ray can opt into seeing triggers while movement never can.
+/// Test whether a world-space box overlaps a brush, using convex planes when present.
+fn brush_overlaps_box(brush: &Brush, bounds: &Aabb) -> bool {
+    if !brush.bounds.overlaps(bounds) {
+        return false;
+    }
+    if brush.collision_planes.is_empty() {
+        return true;
+    }
+    let center = bounds.center();
+    let hull = Hull::new(bounds.mins - center, bounds.maxs - center);
+    // Strict overlap is important here: a player resting on a ramp must be
+    // touching it, not reported as start-solid on every horizontal move.
+    brush.collision_planes.iter().all(|plane| {
+        let n = plane.normal;
+        let min_support = n.x * if n.x >= 0.0 { hull.mins.x } else { hull.maxs.x }
+            + n.y * if n.y >= 0.0 { hull.mins.y } else { hull.maxs.y }
+            + n.z * if n.z >= 0.0 { hull.mins.z } else { hull.maxs.z };
+        n.dot(center) < plane.dist - min_support - 1.0e-4
+    })
+}
+
+/// Test a point against a convex brush (the zero-size hull case).
+fn brush_contains_point(brush: &Brush, point: Vec3) -> bool {
+    if !brush.bounds.contains_point(point) {
+        return false;
+    }
+    if brush.collision_planes.is_empty() {
+        return true;
+    }
+    expanded_convex_contains_point(brush, point, Hull::NULL)
+}
+
+/// Whether a translated hull origin is inside the brush expanded by that hull.
+fn expanded_convex_contains_point(brush: &Brush, origin: Vec3, hull: Hull) -> bool {
+    brush.collision_planes.iter().all(|plane| {
+        let n = plane.normal;
+        let min_support = n.x * if n.x >= 0.0 { hull.mins.x } else { hull.maxs.x }
+            + n.y * if n.y >= 0.0 { hull.mins.y } else { hull.maxs.y }
+            + n.z * if n.z >= 0.0 { hull.mins.z } else { hull.maxs.z };
+        n.dot(origin) <= plane.dist - min_support + 1.0e-4
+    })
+}
+
+/// Sweep a Source player hull against a convex brush. AABB brushes use the fast
+/// slab test; Source BSP brushes use their real planes so empty corners of a
+/// sloped/angled brush do not trap the player.
+fn sweep_brush(ray: &Ray, brush: &Brush, hull: Hull) -> Option<(f32, Vec3)> {
+    if brush.collision_planes.is_empty() {
+        return sweep_hull(ray, brush.bounds, hull);
+    }
+    let mut enter = -1.0f32;
+    let mut leave = 1.0f32;
+    let mut enter_normal = Vec3::UP;
+    let mut start_out = false;
+
+    for plane in &brush.collision_planes {
+        let n = plane.normal;
+        let min_support = n.x * if n.x >= 0.0 { hull.mins.x } else { hull.maxs.x }
+            + n.y * if n.y >= 0.0 { hull.mins.y } else { hull.maxs.y }
+            + n.z * if n.z >= 0.0 { hull.mins.z } else { hull.maxs.z };
+        let expanded_dist = plane.dist - min_support;
+        let d1 = n.dot(ray.start) - expanded_dist;
+        let d2 = n.dot(ray.end) - expanded_dist;
+
+        if d1 >= -1.0e-3 {
+            start_out = true;
+        }
+        if d1 > 1.0e-3 && d2 > 1.0e-3 {
+            return None;
+        }
+        if d1 > d2 {
+            let fraction = (d1 - 1.0e-3) / (d1 - d2);
+            if fraction > enter {
+                enter = fraction;
+                enter_normal = n;
+            }
+        } else if d1 < d2 {
+            let fraction = (d1 + 1.0e-3) / (d1 - d2);
+            leave = leave.min(fraction);
+        }
+        if enter > leave {
+            return None;
+        }
+    }
+
+    // A start-solid hull is handled by the caller's precise overlap pass.
+    if !start_out || enter < -1.0e-3 || enter > ray.fraction.end {
+        return None;
+    }
+    Some((enter.max(ray.fraction.start).max(0.0), enter_normal))
+}
+
+/// Recover the actual BSP plane distance for a trace result. AABB-centre
+/// distances are wrong for sloped brushes and break plane-based grounding.
+fn brush_plane_distance(brush: &Brush, normal: Vec3) -> f32 {
+    brush
+        .collision_planes
+        .iter()
+        .find(|plane| plane.normal.dot(normal) > 0.9999)
+        .map(|plane| plane.dist)
+        .unwrap_or_else(|| normal.dot(brush.bounds.center()))
+}
+
 fn blocks_for(contents: Contents, ray: &Ray, filter_sight: bool) -> bool {
     if ray.ignore_triggers && contents & crate::physics::trace::CONTENTS_TRIGGER != 0 {
         return false;
@@ -468,20 +570,20 @@ pub fn sweep_hull(ray: &Ray, bounds: Aabb, hull: Hull) -> Option<(f32, Vec3)> {
     let mut entered_high_face = false;
     let mut any_hit = false;
 
-for axis in 0..3 {
-            let o = start.to_array()[axis];
-            let d = delta.to_array()[axis];
-            let lo = expanded.mins.to_array()[axis];
-            let hi = expanded.maxs.to_array()[axis];
+    for axis in 0..3 {
+        let o = start.to_array()[axis];
+        let d = delta.to_array()[axis];
+        let lo = expanded.mins.to_array()[axis];
+        let hi = expanded.maxs.to_array()[axis];
 
-            if d.abs() < 1e-7 {
-                // Parallel to this slab: reject only if outside the closed interval.
-                // Equality counts as inside so a hull resting on a surface is a hit.
-                if o < lo || o > hi {
-                    return None;
-                }
-                continue;
+        if d.abs() < 1e-7 {
+            // Parallel to this slab: reject only if outside the closed interval.
+            // Equality counts as inside so a hull resting on a surface is a hit.
+            if o < lo || o > hi {
+                return None;
             }
+            continue;
+        }
 
         let inv = 1.0 / d;
         let mut t1 = (lo - o) * inv;
@@ -551,13 +653,19 @@ mod tests {
                 0,
             ));
             brushes.push(Brush::solid(
-                Aabb::new(Vec3::new(x, -256.0, 192.0), Vec3::new(x + 64.0, 256.0, 224.0)),
+                Aabb::new(
+                    Vec3::new(x, -256.0, 192.0),
+                    Vec3::new(x + 64.0, 256.0, 224.0),
+                ),
                 0,
             ));
             // Side walls, with a doorway gap in the middle of the run.
             if !(6..10).contains(&i) {
                 brushes.push(Brush::solid(
-                    Aabb::new(Vec3::new(x, -288.0, 0.0), Vec3::new(x + 64.0, -256.0, 192.0)),
+                    Aabb::new(
+                        Vec3::new(x, -288.0, 0.0),
+                        Vec3::new(x + 64.0, -256.0, 192.0),
+                    ),
                     1,
                 ));
                 brushes.push(Brush::solid(
@@ -603,7 +711,10 @@ mod tests {
         grid_only.set_brushes(vec![]);
         grid_only.brushes = tree_world.brushes.clone();
         grid_only.broadphase.rebuild(&grid_only.brushes);
-        assert!(!grid_only.uses_bsp(), "the comparison world must use the grid");
+        assert!(
+            !grid_only.uses_bsp(),
+            "the comparison world must use the grid"
+        );
 
         let hull = Hull::player_stand();
         let eye = Vec3::new(0.0, 0.0, 64.0);
@@ -611,11 +722,7 @@ mod tests {
         for x in [8.0, 200.0, 420.0, 480.0, 600.0, 700.0] {
             for y in [-200.0, -64.0, 0.0, 64.0, 200.0] {
                 for z in [16.0, 64.0, 150.0] {
-                    let ray = Ray::hull_solid(
-                        Vec3::new(x, y, z),
-                        Vec3::new(x + 400.0, y, z),
-                        hull,
-                    );
+                    let ray = Ray::hull_solid(Vec3::new(x, y, z), Vec3::new(x + 400.0, y, z), hull);
                     let a = tree_world.trace(&ray, false);
                     let b = grid_only.trace(&ray, false);
                     assert!(
@@ -659,7 +766,10 @@ mod tests {
 
     fn floor() -> CollisionWorld {
         world_with(vec![Brush::solid(
-            Aabb::new(Vec3::new(-512.0, -512.0, -64.0), Vec3::new(512.0, 512.0, 0.0)),
+            Aabb::new(
+                Vec3::new(-512.0, -512.0, -64.0),
+                Vec3::new(512.0, 512.0, 0.0),
+            ),
             0,
         )])
     }
@@ -754,7 +864,10 @@ mod tests {
             Aabb::new(Vec3::new(50.0, -64.0, -64.0), Vec3::new(60.0, 64.0, 64.0)),
             CONTENTS_TRIGGER,
         )]);
-        let ignored = w.trace(&Ray::line_solid(Vec3::ZERO, Vec3::new(120.0, 0.0, 0.0)), true);
+        let ignored = w.trace(
+            &Ray::line_solid(Vec3::ZERO, Vec3::new(120.0, 0.0, 0.0)),
+            true,
+        );
         assert!(!ignored.hit());
         let seen = w.trace(&Ray::line(Vec3::ZERO, Vec3::new(120.0, 0.0, 0.0)), false);
         assert!(!seen.hit() || seen.contents & CONTENTS_TRIGGER != 0);
@@ -781,25 +894,38 @@ mod tests {
         // has to exceed the player's own height to escape.
         let (fixed, moved) = w.find_safe_position(Vec3::ZERO, Hull::player_stand());
         assert!(moved);
-        assert!(!w.point_solid(fixed, Hull::player_stand()), "still stuck at {fixed}");
+        assert!(
+            !w.point_solid(fixed, Hull::player_stand()),
+            "still stuck at {fixed}"
+        );
     }
 
     #[test]
     fn ground_below_detects_floor() {
         let w = floor();
-        assert!(w.ground_below(Vec3::new(0.0, 0.0, 40.0), Hull::player_stand(), 128.0).is_some());
-        assert!(w.ground_below(Vec3::new(0.0, 0.0, 900.0), Hull::player_stand(), 128.0).is_none());
+        assert!(w
+            .ground_below(Vec3::new(0.0, 0.0, 40.0), Hull::player_stand(), 128.0)
+            .is_some());
+        assert!(w
+            .ground_below(Vec3::new(0.0, 0.0, 900.0), Hull::player_stand(), 128.0)
+            .is_none());
     }
 
     #[test]
     fn lateral_wall_stops_movement() {
         let w = world_with(vec![
             Brush::solid(
-                Aabb::new(Vec3::new(64.0, -256.0, -64.0), Vec3::new(96.0, 256.0, 128.0)),
+                Aabb::new(
+                    Vec3::new(64.0, -256.0, -64.0),
+                    Vec3::new(96.0, 256.0, 128.0),
+                ),
                 0,
             ),
             Brush::solid(
-                Aabb::new(Vec3::new(-256.0, -256.0, -64.0), Vec3::new(256.0, 256.0, 0.0)),
+                Aabb::new(
+                    Vec3::new(-256.0, -256.0, -64.0),
+                    Vec3::new(256.0, 256.0, 0.0),
+                ),
                 0,
             ),
         ]);
@@ -811,7 +937,7 @@ mod tests {
     }
 
     #[test]
-fn dynamic_collider_blocks_trace() {
+    fn dynamic_collider_blocks_trace() {
         let mut w = floor();
         let mut dynamic = vec![(
             EntityId(5),
@@ -908,7 +1034,10 @@ fn dynamic_collider_blocks_trace() {
             CONTENTS_SOLID,
         )];
         w.set_dynamic(&mut dynamic);
-        assert!(dynamic.is_empty(), "the caller's buffer is emptied for reuse");
+        assert!(
+            dynamic.is_empty(),
+            "the caller's buffer is emptied for reuse"
+        );
         let first = w.dynamic.len();
         dynamic.push((
             EntityId(2),

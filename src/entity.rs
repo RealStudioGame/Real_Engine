@@ -172,10 +172,9 @@ impl Entity {
         for brush in &self.brushes {
             let moved = Aabb::new(brush.bounds.mins + offset, brush.bounds.maxs + offset);
             out = Some(match out {
-                Some(existing) => Aabb::new(
-                    existing.mins.min(moved.mins),
-                    existing.maxs.max(moved.maxs),
-                ),
+                Some(existing) => {
+                    Aabb::new(existing.mins.min(moved.mins), existing.maxs.max(moved.maxs))
+                }
                 None => moved,
             });
         }
@@ -315,7 +314,11 @@ impl Entity {
             self.classname,
             self.state,
             if moved {
-                format!(" at {} of {}", (self.progress * self.distance).round(), self.distance)
+                format!(
+                    " at {} of {}",
+                    (self.progress * self.distance).round(),
+                    self.distance
+                )
             } else {
                 String::new()
             }
@@ -508,7 +511,7 @@ impl Entities {
 
     /// The colliders the moving entities are, right now.
     pub fn colliders(&self) -> Vec<(EntityId, Aabb, Contents)> {
-self.entities
+        self.entities
             .iter()
             // A door with no brushes has nothing to collide with, and a zero-sized
             // box would be a hairline obstacle in the middle of the level.
@@ -541,7 +544,7 @@ self.entities
     /// inside a solid and slides along walls until the frame ends.
     pub fn publish(&mut self, world: &mut CollisionWorld, player: Option<(Vec3, Hull)>) {
         let mut colliders = self.colliders();
-            world.set_dynamic(&mut colliders);
+        world.set_dynamic(&mut colliders);
         let Some((origin, hull)) = player else {
             return;
         };
@@ -609,9 +612,8 @@ self.entities
                         .or_else(|| {
                             // Some maps put the landing spot in keys instead of
                             // pointing at an entity.
-                            number3(&self.entities[index].keys, "dest").or_else(|| {
-                                number3(&self.entities[index].keys, "origin")
-                            })
+                            number3(&self.entities[index].keys, "dest")
+                                .or_else(|| number3(&self.entities[index].keys, "origin"))
                         });
                     let Some(to) = to else {
                         continue;
@@ -678,7 +680,10 @@ self.entities
 
     /// A line per entity, for `entity_list`.
     pub fn listing(&self) -> Vec<String> {
-        self.entities.iter().map(|entity| entity.describe()).collect()
+        self.entities
+            .iter()
+            .map(|entity| entity.describe())
+            .collect()
     }
 }
 
@@ -697,7 +702,10 @@ fn travel_direction(keys: &BTreeMap<String, String>, brushes: &[Brush], classnam
             // `mangle` is pitch yaw roll.
             numbers.get(1).copied()
         })
-        .or_else(|| keys.get("angle").and_then(|raw| raw.trim().parse::<f32>().ok()))
+        .or_else(|| {
+            keys.get("angle")
+                .and_then(|raw| raw.trim().parse::<f32>().ok())
+        })
         .unwrap_or(0.0);
     let direction = Vec3::new(yaw.to_radians().cos(), yaw.to_radians().sin(), 0.0);
     // A lift with no direction at all is nearly always meant to rise, and a map that
@@ -731,7 +739,8 @@ fn travel_distance(keys: &BTreeMap<String, String>, brushes: &[Brush], direction
     let size = maxs - mins;
     // The projected size is the travel only if the brush is longer than it is thick,
     // which is what a door is. A flat button has none, so the thinnest axis is used.
-    let along = size.x * direction.x.abs() + size.y * direction.y.abs() + size.z * direction.z.abs();
+    let along =
+        size.x * direction.x.abs() + size.y * direction.y.abs() + size.z * direction.z.abs();
     if along > 1.0 {
         return along;
     }
@@ -757,7 +766,7 @@ fn number3(keys: &BTreeMap<String, String>, key: &str) -> Option<Vec3> {
     if numbers.len() < 3 {
         return None;
     }
-Some(Vec3::new(numbers[0], numbers[1], numbers[2]))
+    Some(Vec3::new(numbers[0], numbers[1], numbers[2]))
 }
 
 #[cfg(test)]
@@ -794,7 +803,11 @@ mod tests {
     fn with_floor(body: &str) -> String {
         format!(
             "{{\n    \"classname\" \"worldspawn\"\n{}}}\n{body}",
-            box_brush([-512.0, -512.0, -64.0], [512.0, 512.0, 0.0], "concrete/floor")
+            box_brush(
+                [-512.0, -512.0, -64.0],
+                [512.0, 512.0, 0.0],
+                "concrete/floor"
+            )
         )
     }
 
@@ -821,7 +834,7 @@ mod tests {
         world
     }
 
-fn loaded(text: &str) -> (Entities, CollisionWorld) {
+    fn loaded(text: &str) -> (Entities, CollisionWorld) {
         let mut entities = entities_from(text);
         let mut world = floor_world();
         entities.publish(&mut world, None);
@@ -837,12 +850,16 @@ fn loaded(text: &str) -> (Entities, CollisionWorld) {
 
     #[test]
     fn a_door_opens_when_it_is_told_to_and_slides_along_its_own_direction() {
-        let (mut entities, mut world) = loaded(&door("    \"distance\" \"128\"\n    \"speed\" \"200\"\n"));
+        let (mut entities, mut world) =
+            loaded(&door("    \"distance\" \"128\"\n    \"speed\" \"200\"\n"));
         entities
             .get_mut(EntityId(1))
             .expect("the door exists")
             .use_now();
-        assert_eq!(entities.get(EntityId(1)).expect("the door").state, State::Opening);
+        assert_eq!(
+            entities.get(EntityId(1)).expect("the door").state,
+            State::Opening
+        );
 
         run(&mut entities, &mut world, 0.2);
         let door = entities.get(EntityId(1)).expect("the door");
@@ -856,7 +873,9 @@ fn loaded(text: &str) -> (Entities, CollisionWorld) {
 
     #[test]
     fn a_door_opens_all_the_way_and_then_closes_again() {
-        let (mut entities, mut world) = loaded(&door("    \"distance\" \"128\"\n    \"speed\" \"200\"\n    \"wait\" \"1\"\n"));
+        let (mut entities, mut world) = loaded(&door(
+            "    \"distance\" \"128\"\n    \"speed\" \"200\"\n    \"wait\" \"1\"\n",
+        ));
         let seated = entities.get(EntityId(1)).expect("the door").bounds().mins.x;
         entities.get_mut(EntityId(1)).expect("the door").use_now();
         run(&mut entities, &mut world, 0.7);
@@ -885,7 +904,7 @@ fn loaded(text: &str) -> (Entities, CollisionWorld) {
         );
     }
 
-#[test]
+    #[test]
     fn a_door_is_solid_wherever_it_has_got_to() {
         // The door slides along `+Y`, out of a path that runs along `+X`. That is
         // what a door in a wall does, and it makes "open" testable: the doorway is
@@ -940,7 +959,11 @@ fn loaded(text: &str) -> (Entities, CollisionWorld) {
             Vec3::new(128.0, 0.0, 0.0),
             Hull::player_stand(),
         );
-        assert!(!walk.hit(), "a trigger stopped the player at {:?}", walk.endpos);
+        assert!(
+            !walk.hit(),
+            "a trigger stopped the player at {:?}",
+            walk.endpos
+        );
     }
 
     #[test]
@@ -1011,7 +1034,7 @@ fn loaded(text: &str) -> (Entities, CollisionWorld) {
              {{\n    \"classname\" \"trigger_teleport\"\n    \"targetname\" \"landing\"\n    \"origin\" \"0 0 128\"\n}}",
             box_brush([-32.0, -32.0, 0.0], [32.0, 32.0, 8.0], "concrete/floor")
         ));
-let (mut entities, _) = loaded(&text);
+        let (mut entities, _) = loaded(&text);
         let events = entities.touch_player(Vec3::ZERO, Hull::player_stand(), 1.0 / 66.0);
         assert_eq!(
             events,
@@ -1060,7 +1083,7 @@ let (mut entities, _) = loaded(&text);
             door("    \"distance\" \"128\"\n"),
             box_brush([64.0, -16.0, 32.0], [80.0, 16.0, 48.0], "metal/button001")
         ));
-let file = crate::physics::vmf::parse(&text).expect("the map should parse");
+        let file = crate::physics::vmf::parse(&text).expect("the map should parse");
         let (brushes, _, _) = crate::physics::vmf::to_map_data(&file);
         let mut world = CollisionWorld::new();
         world.set_brushes(brushes);
@@ -1075,7 +1098,7 @@ let file = crate::physics::vmf::parse(&text).expect("the map should parse");
             "an unpressed button should block a sight trace"
         );
 
-let pressed = entities.use_in_front(
+        let pressed = entities.use_in_front(
             &world,
             // Standing clear of the door, looking past it at the button on the far
             // wall. An eye inside the door would find the door first, which is
@@ -1114,10 +1137,13 @@ let pressed = entities.use_in_front(
             96.0,
         );
         assert_eq!(pressed, None);
-        assert_eq!(entities.get(EntityId(1)).expect("the door").state, State::Closed);
+        assert_eq!(
+            entities.get(EntityId(1)).expect("the door").state,
+            State::Closed
+        );
     }
 
-#[test]
+    #[test]
     fn a_closing_door_pushes_the_player_clear_instead_of_trapping_them() {
         // The wait is short so the door shuts again on its own, which is what a map
         // with no button on it does.
@@ -1144,7 +1170,7 @@ let pressed = entities.use_in_front(
         );
     }
 
-#[test]
+    #[test]
     fn a_lift_with_no_direction_goes_up() {
         // A map that says nothing about direction almost always means a lift, and
         // sliding off sideways is never what was meant.
@@ -1168,7 +1194,7 @@ let pressed = entities.use_in_front(
     #[test]
     fn a_door_follows_the_yaw_it_is_given() {
         // Yaw 90 is `+Y` in this engine, so a door facing that way slides sideways.
-let text = format!(
+        let text = format!(
             "{{\n    \"classname\" \"func_door\"\n    \"mangle\" \"0 90 0 0\"\n    \"distance\" \"64\"\n    \"speed\" \"200\"\n{}}}",
             box_brush([-4.0, 0.0, 0.0], [4.0, 8.0, 128.0], "metal/door001")
         );
@@ -1209,10 +1235,7 @@ let text = format!(
         assert!(entities.listing().is_empty());
         assert!(entities.colliders().is_empty());
         assert!(
-            !entities
-                .notes
-                .iter()
-                .any(|note| note.contains("target")),
+            !entities.notes.iter().any(|note| note.contains("target")),
             "an empty map has no dangling targets: {:?}",
             entities.notes
         );
@@ -1222,8 +1245,9 @@ let text = format!(
     fn a_door_with_no_brushes_is_not_a_wall_in_the_middle_of_the_level() {
         // A door entity with no geometry is a map mistake, and it must not turn into
         // a point-sized obstacle where the player walks.
-        let text = with_floor("{\n    \"classname\" \"func_door\"\n    \"origin\" \"64 64 64\"\n}\n");
-let (entities, world) = loaded(&text);
+        let text =
+            with_floor("{\n    \"classname\" \"func_door\"\n    \"origin\" \"64 64 64\"\n}\n");
+        let (entities, world) = loaded(&text);
         assert_eq!(entities.len(), 1);
         assert!(
             entities.colliders().is_empty(),
@@ -1240,7 +1264,7 @@ let (entities, world) = loaded(&text);
     #[test]
     fn the_world_entity_never_becomes_something_that_moves() {
         let mut file = crate::physics::vmf::parse(&door("")).expect("the map should parse");
-let world_entity = FileEntity {
+        let world_entity = FileEntity {
             classname: "worldspawn".to_string(),
             kind: EntityKind::World,
             ..FileEntity::default()
@@ -1253,7 +1277,10 @@ let world_entity = FileEntity {
         );
         assert_eq!(entities.len(), 1);
         // The door keeps the id it would have had on its own.
-        assert_eq!(entities.get(EntityId(1)).expect("the door").classname, "func_door");
+        assert_eq!(
+            entities.get(EntityId(1)).expect("the door").classname,
+            "func_door"
+        );
     }
 
     #[test]
@@ -1267,13 +1294,16 @@ let world_entity = FileEntity {
         let mut world = CollisionWorld::new();
         world.set_brushes(brushes);
         let hit = world.trace(
-            &Ray::line_solid(Vec3::new(0.0, 0.0, 32.0), Vec3::new(0.0, 0.0, 32.0) + Vec3::new(0.0, 128.0, 0.0)),
+            &Ray::line_solid(
+                Vec3::new(0.0, 0.0, 32.0),
+                Vec3::new(0.0, 0.0, 32.0) + Vec3::new(0.0, 128.0, 0.0),
+            ),
             true,
         );
         assert!(!hit.hit(), "a trigger stopped a sight trace");
     }
 
-#[test]
+    #[test]
     fn a_trigger_wired_through_connections_opens_its_door() {
         // A current editor writes `connections` instead of `target`, so a map that has
         // only this form must still work: following only the older key left every
@@ -1366,9 +1396,3 @@ let world_entity = FileEntity {
         assert!(listing[0].contains("Closed"), "{listing:?}");
     }
 }
-
-
-
-
-
-

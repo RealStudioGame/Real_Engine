@@ -203,7 +203,7 @@ impl Editor {
         self.angles
     }
 
-/// Rebuild the collision world, which is what the crosshair picks against.
+    /// Rebuild the collision world, which is what the crosshair picks against.
     ///
     /// Every time a brush moves rather than once on load: a stale world picks the brush
     /// that used to be there, which is how a brush ends up being moved twice.
@@ -221,7 +221,7 @@ impl Editor {
         self.collision.set_brushes(brushes);
     }
 
-/// Take a map that has already been read.
+    /// Take a map that has already been read.
     ///
     /// Separate from [`Self::load_text`] because the binary has two formats to read and
     /// they go through different parsers before arriving here. Whatever the source, the
@@ -261,7 +261,7 @@ impl Editor {
         }
     }
 
-/// A height to put the camera at, from the middle of whatever is there.
+    /// A height to put the camera at, from the middle of whatever is there.
     fn height_estimate(&self) -> f32 {
         // Folded rather than `Iterator::min`, which needs the element type to be
         // ordered and a float is not.
@@ -299,10 +299,7 @@ impl Editor {
     /// Pick a material by name, ignoring one the palette does not have.
     pub fn set_material(&mut self, index: u16) -> Report {
         if (index as usize) >= MATERIAL_NAMES.len() {
-            return Report::said(format!(
-                "there are only {} materials",
-                MATERIAL_NAMES.len()
-            ));
+            return Report::said(format!("there are only {} materials", MATERIAL_NAMES.len()));
         }
         self.material = index;
         Report::said(format!("material: {}", MATERIAL_NAMES[index as usize]))
@@ -317,7 +314,6 @@ impl Editor {
         let next = (self.material as usize + 1) % MATERIAL_NAMES.len();
         self.set_material(next as u16)
     }
-
 
     /// Grow or shrink the brush about to be placed.
     pub fn resize(&mut self, smaller: bool) -> Report {
@@ -343,7 +339,7 @@ impl Editor {
         Vec3::new(-yaw.sin(), yaw.cos(), 0.0)
     }
 
-pub fn set_view(&mut self, eye: Vec3, angles: QAngle) {
+    pub fn set_view(&mut self, eye: Vec3, angles: QAngle) {
         self.eye = eye;
         self.angles = angles;
     }
@@ -373,7 +369,7 @@ pub fn set_view(&mut self, eye: Vec3, angles: QAngle) {
         self.eye += (direction / length) * speed.clamp(1.0, FLY_SPEED * FAST_MULTIPLIER) * dt;
     }
 
-/// Where the crosshair is pointing, and which brush it is on.
+    /// Where the crosshair is pointing, and which brush it is on.
     ///
     /// `None` for nothing; the brush index is `None` for geometry that is not one of
     /// the map's brushes. The index comes straight off the entity id, which
@@ -381,7 +377,9 @@ pub fn set_view(&mut self, eye: Vec3, angles: QAngle) {
     /// list for a matching stamp instead would be comparing against copies that do not
     /// carry one.
     pub fn pick(&self) -> Option<Pick> {
-        let trace = self.collision.trace_line(self.eye, self.eye + self.forward() * 8192.0);
+        let trace = self
+            .collision
+            .trace_line(self.eye, self.eye + self.forward() * 8192.0);
         // A trace that starts inside something is no use here: it stops at the origin
         // and reports the far end of the ray, so a brush placed off it would land
         // thousands of units away. Standing against a surface is enough to trigger it.
@@ -399,7 +397,7 @@ pub fn set_view(&mut self, eye: Vec3, angles: QAngle) {
         })
     }
 
-/// How far the brush reaches from its centre along `normal`.
+    /// How far the brush reaches from its centre along `normal`.
     ///
     /// The support of the box on that direction, which is how far it sticks out on that
     /// side. Using the length of the half-extent vector instead puts a cube out by its
@@ -520,7 +518,10 @@ pub fn set_view(&mut self, eye: Vec3, angles: QAngle) {
         }
         self.dirty = true;
         self.rebuild();
-        Report::did(format!("moved brush to {:?}", self.data.brushes[index].bounds.mins))
+        Report::did(format!(
+            "moved brush to {:?}",
+            self.data.brushes[index].bounds.mins
+        ))
     }
 
     /// Put the spawn where the crosshair is pointing.
@@ -551,8 +552,9 @@ pub fn set_view(&mut self, eye: Vec3, angles: QAngle) {
     ///
     /// The engine falls forever otherwise, and a level whose player arrives in the void
     /// looks like a broken map rather than like a bad spawn point.
-pub fn spawn_has_ground(&self) -> bool {
-        self.collision.spawn_has_ground(self.data.spawn, Hull::player_stand())
+    pub fn spawn_has_ground(&self) -> bool {
+        self.collision
+            .spawn_has_ground(self.data.spawn, Hull::player_stand())
     }
 
     /// One line for the status bar.
@@ -611,7 +613,10 @@ mod tests {
         editor.set_view(Vec3::new(0.0, 0.0, 256.0), QAngle::ZERO);
         // A floor from -64 to 0, so the camera is well above it looking down -X.
         editor.data.brushes.push(Brush::solid(
-            Aabb::new(Vec3::new(-512.0, -512.0, -64.0), Vec3::new(512.0, 512.0, 0.0)),
+            Aabb::new(
+                Vec3::new(-512.0, -512.0, -64.0),
+                Vec3::new(512.0, 512.0, 0.0),
+            ),
             0,
         ));
         editor.rebuild();
@@ -625,17 +630,14 @@ mod tests {
         editor.angles = QAngle::new(0.0, 0.0, 0.0); // looking at nothing
         editor.set_view(Vec3::new(0.0, 0.0, 256.0), QAngle::new(0.0, 0.0, 0.0));
         // Look down instead, so the crosshair is on the floor.
-        editor.set_view(
-            Vec3::new(0.0, 0.0, 256.0),
-            QAngle::new(90.0, 0.0, 0.0),
-        );
+        editor.set_view(Vec3::new(0.0, 0.0, 256.0), QAngle::new(90.0, 0.0, 0.0));
 
         let before = editor.brushes().len();
         let report = editor.place();
         assert!(report.changed, "{report:?}");
         assert_eq!(editor.brushes().len(), before + 1);
 
-// The new brush must sit on top of the floor, not inside it.
+        // The new brush must sit on top of the floor, not inside it.
         let placed = editor.brushes().last().expect("a brush was placed");
         assert!(
             placed.bounds.mins.z >= 0.0,
@@ -664,11 +666,8 @@ mod tests {
         // which then cannot be picked apart at all.
         let mut editor = over_a_floor();
         editor.set_tool(Tool::Place);
-        editor.set_view(
-            Vec3::new(0.0, 0.0, 256.0),
-            QAngle::new(90.0, 0.0, 0.0),
-        );
-for _ in 0..4 {
+        editor.set_view(Vec3::new(0.0, 0.0, 256.0), QAngle::new(90.0, 0.0, 0.0));
+        for _ in 0..4 {
             // Lifted before each placement, because stacking a brush under the camera
             // leaves the camera touching the one just placed, and a trace from inside
             // something cannot say what it hit.
@@ -680,7 +679,8 @@ for _ in 0..4 {
         let brushes = editor.brushes();
         for (index, a) in brushes.iter().enumerate() {
             for b in brushes.iter().skip(index + 1) {
-                let overlap = a.bounds.mins.max(b.bounds.mins).x < a.bounds.maxs.min(b.bounds.maxs).x
+                let overlap = a.bounds.mins.max(b.bounds.mins).x
+                    < a.bounds.maxs.min(b.bounds.maxs).x
                     && a.bounds.mins.max(b.bounds.mins).y < a.bounds.maxs.min(b.bounds.maxs).y
                     && a.bounds.mins.max(b.bounds.mins).z < a.bounds.maxs.min(b.bounds.maxs).z;
                 assert!(!overlap, "two placed brushes overlap: {a:?} and {b:?}");
@@ -739,11 +739,13 @@ for _ in 0..4 {
         assert!(!report.changed, "{report:?}");
         assert_eq!(reloaded.brushes().len(), editor.brushes().len());
         assert_eq!(reloaded.lights().len(), editor.lights().len());
-        assert!((reloaded.spawn() - editor.spawn()).length() < 0.01,
+        assert!(
+            (reloaded.spawn() - editor.spawn()).length() < 0.01,
             "the spawn moved: {:?} against {:?}",
             reloaded.spawn(),
-            editor.spawn());
-for (a, b) in editor.brushes().iter().zip(reloaded.brushes().iter()) {
+            editor.spawn()
+        );
+        for (a, b) in editor.brushes().iter().zip(reloaded.brushes().iter()) {
             // The file holds three decimals, so a coordinate saved and read back can
             // differ in the last bit. Anything that moved further than that would mean
             // the writer is losing real precision.
@@ -816,7 +818,9 @@ for (a, b) in editor.brushes().iter().zip(reloaded.brushes().iter()) {
             // checked here.
             let report = editor.cycle_material();
             assert!(
-                report.message.contains(MATERIAL_NAMES[editor.material() as usize]),
+                report
+                    .message
+                    .contains(MATERIAL_NAMES[editor.material() as usize]),
                 "the report should name the material it moved to: {report:?}"
             );
             seen.push(editor.material());
@@ -832,7 +836,6 @@ for (a, b) in editor.brushes().iter().zip(reloaded.brushes().iter()) {
             "a full lap should wrap back to the first material"
         );
     }
-
 
     #[test]
     fn flying_two_ways_at_once_is_not_faster_than_flying_one() {
@@ -862,7 +865,10 @@ for (a, b) in editor.brushes().iter().zip(reloaded.brushes().iter()) {
 
         let mut standing = Editor::new("test");
         standing.data.brushes.push(Brush::solid(
-            Aabb::new(Vec3::new(-512.0, -512.0, -64.0), Vec3::new(512.0, 512.0, 0.0)),
+            Aabb::new(
+                Vec3::new(-512.0, -512.0, -64.0),
+                Vec3::new(512.0, 512.0, 0.0),
+            ),
             0,
         ));
         standing.data.spawn = Vec3::new(0.0, 0.0, 1.0);

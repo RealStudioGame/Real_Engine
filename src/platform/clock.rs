@@ -34,7 +34,10 @@ impl TickClock {
     /// # Panics
     /// Panics if `tickrate` is not finite and positive.
     pub fn new(tickrate: f32) -> Self {
-        assert!(tickrate.is_finite() && tickrate > 0.0, "tickrate must be > 0");
+        assert!(
+            tickrate.is_finite() && tickrate > 0.0,
+            "tickrate must be > 0"
+        );
         Self {
             interval: 1.0 / tickrate,
             max_ticks: DEFAULT_MAX_TICKS_PER_FRAME,
@@ -60,7 +63,10 @@ impl TickClock {
     /// Change the tick rate, keeping the pending remainder so the rate can be
     /// raised or lowered mid-game without losing already accumulated time.
     pub fn set_tickrate(&mut self, tickrate: f32) {
-        assert!(tickrate.is_finite() && tickrate > 0.0, "tickrate must be > 0");
+        assert!(
+            tickrate.is_finite() && tickrate > 0.0,
+            "tickrate must be > 0"
+        );
         self.interval = 1.0 / tickrate;
     }
 

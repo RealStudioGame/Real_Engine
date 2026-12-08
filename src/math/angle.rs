@@ -180,16 +180,19 @@ mod tests {
     #[test]
     fn pitch_tilts_forward_without_rolling_right() {
         let (_, r, _) = basis(QAngle::new(-30.0, 45.0, 0.0));
-        assert!((r - Vec3::new(supercos_45(), -supercos_45(), 0.0)).length() < 1e-4, "{r}");
+        assert!(
+            (r - Vec3::new(supercos_45(), -supercos_45(), 0.0)).length() < 1e-4,
+            "{r}"
+        );
         let (f, _, _) = basis(QAngle::new(-30.0, 0.0, 0.0));
         assert!(f.z > 0.0, "negative pitch should look up, got {f}");
     }
 
-fn supercos_45() -> f32 {
-    (45.0f32.to_radians()).cos()
-}
+    fn supercos_45() -> f32 {
+        (45.0f32.to_radians()).cos()
+    }
 
-#[test]
+    #[test]
     fn the_flat_vectors_agree_with_the_basis_at_zero_pitch() {
         // Movement uses the flat pair so that looking up cannot aim the walk. That
         // only works if the flat pair is the basis with the pitch taken out, and not
@@ -210,10 +213,13 @@ fn supercos_45() -> f32 {
         }
     }
 
-#[test]
+    #[test]
     fn the_flat_vectors_have_no_height() {
         let looking_up = QAngle::new(-80.0, 30.0, 0.0);
-        assert!(looking_up.forward().z.abs() > 0.9, "the 3D forward should tilt up");
+        assert!(
+            looking_up.forward().z.abs() > 0.9,
+            "the 3D forward should tilt up"
+        );
         assert_eq!(looking_up.flat_forward().z, 0.0);
         assert_eq!(looking_up.flat_right().z, 0.0);
     }

@@ -156,6 +156,10 @@ pub struct Console {
     visible_lines: usize,
     /// Number of lines the text editor would wrap onto.
     wrapped_lines: usize,
+    /// The line Enter just submitted, held until the host collects it with
+    /// [`Console::take_submitted`]. `handle_key` already clears the input row, so
+    /// without this the host would find nothing left to run.
+    submitted: Option<String>,
 }
 
 impl Default for Console {
@@ -179,6 +183,7 @@ impl Console {
             scrollback: 0,
             visible_lines: 12,
             wrapped_lines: 80,
+            submitted: None,
         }
     }
 
@@ -281,13 +286,13 @@ impl Console {
         self.print(text, LineKind::Error);
     }
 
-/// Scroll the view. A positive `lines` moves back towards the oldest output, a
-/// negative one moves forward, matching a wheel rolled up or down.
-pub fn scroll(&mut self, lines: i32) {
-    let max = self.max_scrollback();
-    let next = self.scrollback as i64 + lines as i64;
-    self.scrollback = next.clamp(0, max as i64) as usize;
-}
+    /// Scroll the view. A positive `lines` moves back towards the oldest output, a
+    /// negative one moves forward, matching a wheel rolled up or down.
+    pub fn scroll(&mut self, lines: i32) {
+        let max = self.max_scrollback();
+        let next = self.scrollback as i64 + lines as i64;
+        self.scrollback = next.clamp(0, max as i64) as usize;
+    }
 
     /// Jump back to the newest output.
     pub fn scroll_to_end(&mut self) {
@@ -502,16 +507,13 @@ pub fn scroll(&mut self, lines: i32) {
         // than the prefix that produced the candidate list (`ma`). So the cycle
         // continues as long as the word under the caret still starts with the
         // stored prefix; any other edit starts a fresh cycle.
-        let continuing = self
-            .completion_prefix
-            .as_deref()
-            .is_some_and(|prefix| {
-                !prefix.is_empty()
+        let continuing = self.completion_prefix.as_deref().is_some_and(|prefix| {
+            !prefix.is_empty()
                     && token.starts_with(prefix)
                     && !self.completion_matches.is_empty()
                     // The word was not typed by hand since the last Tab.
                     && self.completion_matches.contains(&token)
-            });
+        });
 
         if continuing {
             // The prefix stays as typed: cycling must keep matching against it.
@@ -541,8 +543,8 @@ pub fn scroll(&mut self, lines: i32) {
 
     /// Run the line the player just submitted, writing both the echo and the result
     /// into the buffer.
-///
-/// `lookup` supplies tab-completion candidates. Command dispatch is left to the
+    ///
+    /// `lookup` supplies tab-completion candidates. Command dispatch is left to the
     /// caller, which owns the cvar table, so this only reports what was typed.
     pub fn submit(&mut self, line: &str) -> Option<String> {
         let trimmed = line.trim();
@@ -557,6 +559,11 @@ pub fn scroll(&mut self, lines: i32) {
     pub fn submit_input(&mut self) -> Option<String> {
         let line = self.take_input()?;
         self.submit(&line)
+    }
+
+    /// The line the last Enter submitted, if the host has not collected it yet.
+    pub fn take_submitted(&mut self) -> Option<String> {
+        self.submitted.take()
     }
 
     /// Turn a key press into whatever the console should do next.
@@ -599,13 +606,13 @@ pub fn scroll(&mut self, lines: i32) {
         }
 
         match press.virtual_key {
-            key::ENTER => {
-                if self.submit_input().is_some() {
+            key::ENTER => match self.submit_input() {
+                Some(line) => {
+                    self.submitted = Some(line);
                     ConsoleAction::Submit
-                } else {
-                    ConsoleAction::Redraw
                 }
-            }
+                None => ConsoleAction::Redraw,
+            },
             key::BACK => {
                 self.backspace();
                 ConsoleAction::Redraw
@@ -642,18 +649,15 @@ pub fn scroll(&mut self, lines: i32) {
                 self.history_next();
                 ConsoleAction::Redraw
             }
-            key::A => {
-                self.home();
-                ConsoleAction::Redraw
-            }
-            key::E => {
-                self.end();
-                ConsoleAction::Redraw
-            }
             _ => {
                 // Shift+Enter inserts a newline, so multi-line commands are
                 // possible; a bare Enter submits.
                 if let Some(c) = press.character {
+                    // The toggle key also produces a character; typing it into the
+                    // line would leave a stray ` behind every time the console opens.
+                    if c == '`' || c == '~' {
+                        return ConsoleAction::Ignored;
+                    }
                     if press.shift && c == '\r' || press.shift && c == '\n' {
                         self.insert('\n');
                     } else if !c.is_control() {
@@ -666,17 +670,17 @@ pub fn scroll(&mut self, lines: i32) {
         }
     }
 
-/// Apply a mouse wheel notch while the console has focus.
-///
-/// A wheel rolled up (positive) moves back towards older output, the way every
-/// terminal behaves.
-pub fn handle_wheel(&mut self, notches: f32) -> bool {
-    if !self.open {
-        return false;
+    /// Apply a mouse wheel notch while the console has focus.
+    ///
+    /// A wheel rolled up (positive) moves back towards older output, the way every
+    /// terminal behaves.
+    pub fn handle_wheel(&mut self, notches: f32) -> bool {
+        if !self.open {
+            return false;
+        }
+        self.scroll(notches as i32);
+        true
     }
-    self.scroll(notches as i32);
-    true
-}
 
     /// Handle the buffer the window wrote into, the way Source's `+` key does.
     ///
@@ -1056,6 +1060,44 @@ mod tests {
     }
 
     #[test]
+    fn enter_hands_the_submitted_line_to_the_host() {
+        let mut c = console();
+        c.toggle();
+        for ch in "map de_test".chars() {
+            c.handle_key(KeyPress::character(ch), no_matches);
+        }
+        assert_eq!(
+            c.handle_key(KeyPress::key(key::ENTER), no_matches),
+            ConsoleAction::Submit
+        );
+        assert_eq!(c.take_submitted().as_deref(), Some("map de_test"));
+        assert_eq!(c.take_submitted(), None, "a line is handed over once");
+    }
+
+    #[test]
+    fn the_letter_keys_a_and_e_do_not_move_the_caret() {
+        let mut c = console();
+        c.toggle();
+        // The window sends the key-down and the character as two events.
+        for ch in "hea".chars() {
+            let vk = ch.to_ascii_uppercase() as u16;
+            c.handle_key(KeyPress::key(vk), no_matches);
+            c.handle_key(KeyPress::character(ch), no_matches);
+        }
+        assert_eq!(c.input(), "hea");
+        assert_eq!(c.cursor(), 3);
+    }
+
+    #[test]
+    fn the_toggle_key_leaves_no_character_in_the_line() {
+        let mut c = console();
+        c.handle_key(KeyPress::key(key::TILDE), no_matches);
+        assert!(c.is_open());
+        c.handle_key(KeyPress::character('`'), no_matches);
+        assert_eq!(c.input(), "");
+    }
+
+    #[test]
     fn enter_on_an_empty_line_does_not_submit() {
         let mut c = console();
         c.toggle();
@@ -1143,7 +1185,10 @@ mod tests {
         let mut c = console();
         c.toggle();
         // A raw Enter character is a control code; the virtual key is what matters.
-        c.handle_key(KeyPress::character('\r').with_modifiers(false, false), no_matches);
+        c.handle_key(
+            KeyPress::character('\r').with_modifiers(false, false),
+            no_matches,
+        );
         assert_eq!(c.input(), "");
     }
 

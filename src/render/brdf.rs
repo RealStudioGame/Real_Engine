@@ -1,4 +1,4 @@
-﻿//! The specular model, mirrored on the CPU so it can be tested.
+//! The specular model, mirrored on the CPU so it can be tested.
 //!
 //! The pixel shader computes this arithmetic in HLSL, where nothing can be checked.
 //! Everything here is therefore a deliberate duplicate of a shader function, and each
@@ -124,8 +124,14 @@ mod tests {
             for roughness in [0.05, 0.3, 0.6, 1.0] {
                 let widened = widened_roughness(roughness, distance, 400.0);
                 let base = roughness.max(MIN_ROUGHNESS);
-                assert!(widened >= base, "{roughness} at {distance} went to {widened}");
-                assert!(widened <= 1.0, "{roughness} at {distance} went to {widened}");
+                assert!(
+                    widened >= base,
+                    "{roughness} at {distance} went to {widened}"
+                );
+                assert!(
+                    widened <= 1.0,
+                    "{roughness} at {distance} went to {widened}"
+                );
             }
         }
     }
@@ -143,29 +149,29 @@ mod tests {
 
     #[test]
     fn the_shader_and_this_file_agree_on_the_bounds() {
-    // The shader is compiled with these as defines, so a change here without one there
-    // silently stops the cap applying - which is the bug this file was written for.
-    let defines = crate::render::shader::shader_defines();
-    let find = |name: &str| {
-        defines
-            .iter()
-            .find(|d| d.starts_with(&format!("{name}=")))
-            .and_then(|d| d.split_once('='))
-            .map(|(_, value)| value.to_string())
-            .unwrap_or_else(|| panic!("{name} is not compiled in"))
-    };
-    assert_eq!(
-        find("BRDF_MIN_ROUGHNESS").parse::<f32>().unwrap(),
-        MIN_ROUGHNESS
-    );
-    assert_eq!(
-        find("BRDF_MAX_SPECULAR").parse::<f32>().unwrap(),
-        MAX_SPECULAR
-    );
-}
+        // The shader is compiled with these as defines, so a change here without one there
+        // silently stops the cap applying - which is the bug this file was written for.
+        let defines = crate::render::shader::shader_defines();
+        let find = |name: &str| {
+            defines
+                .iter()
+                .find(|d| d.starts_with(&format!("{name}=")))
+                .and_then(|d| d.split_once('='))
+                .map(|(_, value)| value.to_string())
+                .unwrap_or_else(|| panic!("{name} is not compiled in"))
+        };
+        assert_eq!(
+            find("BRDF_MIN_ROUGHNESS").parse::<f32>().unwrap(),
+            MIN_ROUGHNESS
+        );
+        assert_eq!(
+            find("BRDF_MAX_SPECULAR").parse::<f32>().unwrap(),
+            MAX_SPECULAR
+        );
+    }
 
-#[test]
-fn no_light_can_ever_produce_a_white_disc() {
+    #[test]
+    fn no_light_can_ever_produce_a_white_disc() {
         // Swept across everything the shader can hand it. A single light's specular
         // term must stay inside the cap, or a level with a lamp in it shows a white
         // blob on every surface the lamp can see.
@@ -176,14 +182,7 @@ fn no_light_can_ever_produce_a_white_disc() {
             for ndotv in [1e-4, 0.01, 0.1, 0.5, 1.0] {
                 for ndotl in [1e-4, 0.01, 0.5, 1.0] {
                     for distribution in [1.0, 10.0, 1e3, 1e6] {
-                        let value = bounded_specular(
-                            distribution,
-                            1.0,
-                            1.0,
-                            ndotv,
-                            ndotl,
-                            4.0,
-                        );
+                        let value = bounded_specular(distribution, 1.0, 1.0, ndotv, ndotl, 4.0);
                         worst = worst.max(value);
                         assert!(value.is_finite(), "got {value}");
                         assert!((0.0..=MAX_SPECULAR).contains(&value), "got {value}");
@@ -197,7 +196,10 @@ fn no_light_can_ever_produce_a_white_disc() {
     #[test]
     fn an_undefined_value_is_dropped_rather_than_painted_over_the_screen() {
         assert_eq!(bounded_specular(f32::NAN, 1.0, 1.0, 1.0, 1.0, 1.0), 0.0);
-        assert_eq!(bounded_specular(1.0, f32::INFINITY, 1.0, 1.0, 1.0, 1.0), 0.0);
+        assert_eq!(
+            bounded_specular(1.0, f32::INFINITY, 1.0, 1.0, 1.0, 1.0),
+            0.0
+        );
         assert_eq!(bounded_specular(1.0, 1.0, 1.0, 0.0, 1.0, 1.0), 0.0);
         assert_eq!(bounded_specular(1.0, 1.0, 1.0, 1.0, 1.0, -1.0), 0.0);
     }
@@ -210,4 +212,3 @@ fn no_light_can_ever_produce_a_white_disc() {
         assert!(!light_reaches(100.0, 0.0), "a lamp with no range");
     }
 }
-

@@ -97,7 +97,9 @@ pub fn decode_map_path(path: &str) -> String {
     let mut rest = bytes.as_bytes();
     while !rest.is_empty() {
         match rest {
-            [b'%', high, low, remainder @ ..] if hex_of(*high).is_some() && hex_of(*low).is_some() => {
+            [b'%', high, low, remainder @ ..]
+                if hex_of(*high).is_some() && hex_of(*low).is_some() =>
+            {
                 out.push(hex_of(*high).unwrap() << 4 | hex_of(*low).unwrap());
                 rest = remainder;
             }
@@ -183,7 +185,9 @@ impl MapServer {
 
     /// The address a client should connect to, for tests and diagnostics.
     pub fn local_address(&self) -> SocketAddr {
-        self.listener.local_addr().unwrap_or_else(|_| ([0, 0, 0, 0], 0).into())
+        self.listener
+            .local_addr()
+            .unwrap_or_else(|_| ([0, 0, 0, 0], 0).into())
     }
 
     /// Accept every connection that is waiting, and hand each to its own
@@ -233,7 +237,9 @@ fn serve(mut stream: TcpStream, name: Arc<String>, data: Arc<Vec<u8>>, busy: boo
     let mut buffer = [0u8; 4096];
     loop {
         if head.len() >= MAX_HEAD {
-            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = stream.write_all(
+                b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
             return;
         }
         match stream.read(&mut buffer) {
@@ -315,7 +321,9 @@ impl Fetch {
         // While the socket is still blocking this is bounded by the connect
         // timeout's own patience for a server that accepts and stalls; one
         // small write either lands or the connect was already dead.
-        stream.write_all(request.as_bytes()).map_err(|_| HttpError::Io)?;
+        stream
+            .write_all(request.as_bytes())
+            .map_err(|_| HttpError::Io)?;
         Ok(Fetch {
             stream,
             head: Vec::new(),
@@ -421,7 +429,10 @@ impl Fetch {
             self.body.append(&mut self.carry);
         }
         if self.body.len() as u64 == total {
-            return Ok(Progress::Complete(std::mem::replace(&mut self.body, Vec::new())));
+            return Ok(Progress::Complete(std::mem::replace(
+                &mut self.body,
+                Vec::new(),
+            )));
         }
         let mut buffer = [0u8; 4096];
         let mut progress = Progress::Bytes(self.body.len());
@@ -435,7 +446,10 @@ impl Fetch {
                     }
                     progress = Progress::Bytes(self.body.len());
                     if self.body.len() as u64 == total {
-                        return Ok(Progress::Complete(std::mem::replace(&mut self.body, Vec::new())));
+                        return Ok(Progress::Complete(std::mem::replace(
+                            &mut self.body,
+                            Vec::new(),
+                        )));
                     }
                 }
                 Err(err)
@@ -489,7 +503,8 @@ mod tests {
         /// both ends are non-blocking, so the loop makes progress without a
         /// second thread and its synchronisation.
         fn step(&self, fetch: &mut Fetch) -> Result<Progress, HttpError> {
-            self.server.poll(Arc::clone(&self.name), Arc::clone(&self.data));
+            self.server
+                .poll(Arc::clone(&self.name), Arc::clone(&self.data));
             std::thread::sleep(Duration::from_millis(10));
             fetch.poll()
         }
@@ -596,8 +611,7 @@ mod tests {
     /// A head with no length is unknowable and therefore not accepted.
     #[test]
     fn a_head_with_no_length_is_refused() {
-        let fake =
-            FakeServer::new("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_string());
+        let fake = FakeServer::new("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_string());
         let _ = fetch_lies_refused(&fake);
     }
 
@@ -632,7 +646,9 @@ mod tests {
         let name = "dead simple path";
         let path = encode_map_path(name);
         assert!(path.starts_with("/map/"));
-        assert!(path[5..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'%'));
+        assert!(path[5..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'%'));
         assert_eq!(decode_map_path(&path), name);
     }
 }

@@ -1,4 +1,4 @@
-﻿//! Real Engine - a Source-engine-style 3D engine written in Rust on DirectX 11.
+//! Real Engine - a Source-engine-style 3D engine written in Rust on DirectX 11.
 //!
 //! Module layout mirrors Valve's Source engine:
 //!
@@ -24,6 +24,7 @@ pub mod npc;
 pub mod physics;
 pub mod platform;
 pub mod render;
+pub mod sandbox;
 pub mod weapon;
 
 pub use core::{Console, DevLevel, LaunchOptions, LineKind, Settings};

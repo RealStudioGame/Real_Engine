@@ -114,9 +114,7 @@ impl EntityKind {
             // `Light` meant `light_from` built a point light at the origin with whatever
             // brightness the keys held, so a map with a sun got an extra bulb in the corner.
             "env_sun" | "light_environment" => EntityKind::Sky,
-            "info_player_start" | "info_player_deathmatch" | "info_coop_spawn" => {
-                EntityKind::Spawn
-            }
+            "info_player_start" | "info_player_deathmatch" | "info_coop_spawn" => EntityKind::Spawn,
             name if name.starts_with("trigger_") => EntityKind::Trigger,
             name if name.starts_with("func_") => EntityKind::Movable,
             _ => EntityKind::Other,
@@ -318,7 +316,10 @@ enum Token {
     /// The distinction matters inside a brush: the texture is the one quoted string
     /// on the line, and guessing from the text alone would treat
     /// `concrete/floor001` as a key and leave the surface material unknown.
-    Word { text: String, quoted: bool },
+    Word {
+        text: String,
+        quoted: bool,
+    },
     Open,
     Close,
     /// A parenthesised run of numbers.
@@ -428,10 +429,7 @@ impl<'a> Reader<'a> {
                 Some(byte) => text.push(byte as char),
             }
         }
-        Ok(Token::Word {
-            text,
-            quoted: true,
-        })
+        Ok(Token::Word { text, quoted: true })
     }
 
     /// An unquoted run: a key, a number, a classname, or a parenthesised group.
@@ -486,12 +484,12 @@ impl<'a> Reader<'a> {
                         });
                     }
                     let value = match self.bare()? {
-                        Token::Word { text, .. } => text.parse::<f32>().map_err(|_| {
-                            VmfError::Unterminated {
+                        Token::Word { text, .. } => {
+                            text.parse::<f32>().map_err(|_| VmfError::Unterminated {
                                 line,
                                 what: "plane number",
-                            }
-                        })?,
+                            })?
+                        }
                         _ => {
                             return Err(VmfError::Unterminated {
                                 line,
@@ -520,13 +518,12 @@ pub fn parse(text: &str) -> Result<VmfFile, VmfError> {
     let mut warnings = Vec::new();
     let mut material_slots: [Option<String>; crate::render::texture::MATERIAL_COUNT] =
         std::array::from_fn(|_| None);
+    let missing_temp_slot = crate::physics::map::material_index("debug").unwrap_or(8) as usize;
+    material_slots[missing_temp_slot] =
+        Some(crate::render::texture::MISSING_MATERIAL_NAME.to_string());
     while let Some(token) = reader.next_token()? {
         match token {
-            Token::Open => entities.push(entity(
-                &mut reader,
-                &mut warnings,
-                &mut material_slots,
-            )?),
+            Token::Open => entities.push(entity(&mut reader, &mut warnings, &mut material_slots)?),
             // A word at the top level is a header keyword, and every real map has
             // one: Hammer writes `versioninfo { ... }` before the first entity.
             // Refusing the file over it is what made a genuine Source map load
@@ -574,11 +571,10 @@ pub fn parse(text: &str) -> Result<VmfFile, VmfError> {
     // textures than the palette has slots would otherwise paint its last surfaces in
     // the debug colour. Surfaces that find no slot fall back to concrete instead.
     let concrete = material_index("concrete").unwrap_or(0);
+    let debug_slot = material_index("debug").unwrap_or(8) as usize;
     let mut taken = occupied_palette;
-    if let Some(debug) = material_index("debug") {
-        if let Some(slot) = taken.get_mut(debug as usize) {
-            *slot = true;
-        }
+    if let Some(slot) = taken.get_mut(debug_slot) {
+        *slot = true;
     }
     let names: Vec<Option<String>> = material_slots.into_iter().collect();
     // First pass: a texture whose name holds a palette word takes that palette slot, so
@@ -586,6 +582,11 @@ pub fn parse(text: &str) -> Result<VmfFile, VmfError> {
     // unknown name would otherwise claim the concrete slot ahead of the real concrete.
     for (external_index, name) in names.iter().enumerate() {
         let Some(name) = name else { continue };
+        if name.eq_ignore_ascii_case(crate::render::texture::MISSING_MATERIAL_NAME) {
+            material_names[debug_slot] = crate::render::texture::MISSING_MATERIAL_NAME.to_string();
+            remap[external_index] = Some(debug_slot as u16);
+            continue;
+        }
         let Some(guess) = material_match(name).map(|index| index as usize) else {
             continue;
         };
@@ -608,10 +609,11 @@ pub fn parse(text: &str) -> Result<VmfFile, VmfError> {
             remap[external_index] = Some(renderer_slot as u16);
         } else {
             warnings.push(format!(
-                "VMF has no free renderer material slot for '{}'; showing it as concrete",
+                "VMF has no free renderer material slot for '{}'; using the red/black missing-texture checker",
                 name
             ));
-            remap[external_index] = Some(concrete);
+            material_names[debug_slot] = crate::render::texture::MISSING_MATERIAL_NAME.to_string();
+            remap[external_index] = Some(debug_slot as u16);
         }
     }
 
@@ -673,10 +675,13 @@ fn entity(
             // `brushDef`. Hammer writes it in front of the brace, so it is held until
             // the brace turns up - reading it afterwards ate the block's first real
             // token and took the geometry with it.
-            Some(Token::Word { text, quoted: false }) => {
+            Some(Token::Word {
+                text,
+                quoted: false,
+            }) => {
                 pending_keyword = Some(text);
             }
-            
+
             Some(Token::Group(_)) => {
                 // A plane written straight into the entity, as the old Quake format
                 // does, rather than inside a block.
@@ -827,10 +832,7 @@ fn read_connections(reader: &mut Reader<'_>) -> Result<Vec<Connection>, VmfError
             }
             Some(Token::Word { text, quoted: true }) => {
                 if let Some(event) = pending.take() {
-                    out.push(Connection {
-                        event,
-                        call: text,
-                    });
+                    out.push(Connection { event, call: text });
                 }
             }
             // A bare word or a number inside the block: skipped rather than treated as
@@ -976,15 +978,16 @@ fn read_block(reader: &mut Reader<'_>, keyword: &str) -> Result<Block, VmfError>
                                 out.vertices.push(Vec3::new(x, y, z));
                             }
                         }
-                        "material" | "texture" if out.material.is_empty() => {
-                            out.material = text
-                        }
+                        "material" | "texture" if out.material.is_empty() => out.material = text,
                         _ => {}
                     }
                 }
             }
             // An unquoted word names the block that follows, and is kept until then.
-            Some(Token::Word { text, quoted: false }) => {
+            Some(Token::Word {
+                text,
+                quoted: false,
+            }) => {
                 pending_keyword = Some(text);
             }
             Some(Token::Group(numbers)) => {
@@ -1186,10 +1189,13 @@ fn assign_source_material(
         brush.material = (crate::render::texture::MATERIAL_COUNT + index) as u16;
     } else {
         warnings.push(format!(
-            "VMF uses more than {} distinct external materials; extra material '{}' uses a palette fallback",
+            "VMF uses more than {} distinct external materials; extra material '{}' uses the red/black missing-texture checker",
             crate::render::texture::MATERIAL_COUNT,
             normalized
         ));
+        brush.material = (crate::render::texture::MATERIAL_COUNT
+            + crate::physics::map::material_index("debug").unwrap_or(8) as usize)
+            as u16;
     }
 }
 
@@ -1278,8 +1284,7 @@ fn number(text: &str, index: usize) -> Option<f32> {
     let bytes = text.as_bytes();
     while start < bytes.len() {
         let rest = &text[start..];
-        let at = rest
-            .find(|c: char| c.is_ascii_digit() || c == '.' || c == '-' || c == '+')?;
+        let at = rest.find(|c: char| c.is_ascii_digit() || c == '.' || c == '-' || c == '+')?;
         let begin = start + at;
         let mut end = begin;
         // A sign is part of the number only when it starts one, so `64-128` reads as
@@ -1397,7 +1402,14 @@ pub fn to_map_data(file: &VmfFile) -> (Vec<Brush>, Vec<MapLight>, Vec3) {
 }
 
 /// As [`to_map_data`], and the sun with it.
-pub fn to_map_data_with_sun(file: &VmfFile) -> (Vec<Brush>, Vec<MapLight>, Vec3, Option<crate::physics::map::SunSettings>) {
+pub fn to_map_data_with_sun(
+    file: &VmfFile,
+) -> (
+    Vec<Brush>,
+    Vec<MapLight>,
+    Vec3,
+    Option<crate::physics::map::SunSettings>,
+) {
     let (brushes, lights, spawn) = to_map_data_without_sun(file);
     let sun = file.sun.map(|sun| crate::physics::map::SunSettings {
         direction: sun.direction,
@@ -1519,21 +1531,24 @@ mod tests {
     }
 "#;
 
-/// A whole file around that cube, written the way Source writes one.
-///
-/// `extra` is written as sibling entities *after* the worldspawn closes, because
-/// that is where a light or a spawn point belongs. Putting one inside the world
-/// block would nest it, and a nested light is not a light.
-fn world(extra: &str) -> String {
-    format!(
+    /// A whole file around that cube, written the way Source writes one.
+    ///
+    /// `extra` is written as sibling entities *after* the worldspawn closes, because
+    /// that is where a light or a spawn point belongs. Putting one inside the world
+    /// block would nest it, and a nested light is not a light.
+    fn world(extra: &str) -> String {
+        format!(
         "// a test world\n{{\n\"classname\" \"worldspawn\"\n\"wad\" \"test.wad\"\n{CUBE}\n}}\n{extra}\n"
     )
-}
+    }
 
     #[test]
     fn external_material_path_is_kept_for_the_texture_loader() {
-        let file = parse(&world("" )).expect("should parse");
-        assert_eq!(file.material_names.len(), crate::render::texture::MATERIAL_COUNT);
+        let file = parse(&world("")).expect("should parse");
+        assert_eq!(
+            file.material_names.len(),
+            crate::render::texture::MATERIAL_COUNT
+        );
         assert_eq!(file.material_names[0], "concrete/wall");
         assert_eq!(file.entities[0].brushes[0].material, 0);
     }
@@ -1542,9 +1557,7 @@ fn world(extra: &str) -> String {
     fn external_material_does_not_overwrite_a_palette_material_used_by_the_map() {
         let custom = CUBE.replace("concrete/wall", "custom/wall");
         let brick = CUBE.replace("concrete/wall", "brick");
-        let text = format!(
-            "{{\n\"classname\" \"worldspawn\"\n{custom}\n{brick}\n}}\n"
-        );
+        let text = format!("{{\n\"classname\" \"worldspawn\"\n{custom}\n{brick}\n}}\n");
         let file = parse(&text).expect("should parse both brushes");
         assert_eq!(file.material_names[0], "custom/wall");
         assert_eq!(file.entities[0].brushes[0].material, 0);
@@ -1578,7 +1591,10 @@ fn world(extra: &str) -> String {
             (bounds.mins.z, -64.0),
             (bounds.maxs.z, 64.0),
         ] {
-            assert!((got - wanted).abs() < 0.01, "{got} should be {wanted}, got {bounds:?}");
+            assert!(
+                (got - wanted).abs() < 0.01,
+                "{got} should be {wanted}, got {bounds:?}"
+            );
         }
     }
 
@@ -1796,13 +1812,21 @@ viewsettings
         // The two are kept apart: a warm sun under a cool sky is the normal case, and
         // collapsing them into one number would lose whichever came second.
         assert!(sun.color.x > sun.color.z, "warm sun: {:?}", sun.color);
-        assert!(sun.ambient_color.z > sun.ambient_color.x, "cool sky: {:?}", sun.ambient_color);
+        assert!(
+            sun.ambient_color.z > sun.ambient_color.x,
+            "cool sky: {:?}",
+            sun.ambient_color
+        );
         assert!(sun.ambient > 0.4 && sun.ambient < 0.6, "{}", sun.ambient);
 
         // And it survives into what the renderer is handed.
         let (_, lights, _, sun_settings) = to_map_data_with_sun(&file);
         let settings = sun_settings.expect("the sun travels with the geometry");
-        assert!((settings.intensity - 0.8).abs() < 0.01, "{}", settings.intensity);
+        assert!(
+            (settings.intensity - 0.8).abs() < 0.01,
+            "{}",
+            settings.intensity
+        );
         // The sky is not a lamp. It was classified as one for a while, and every map with
         // an `env_sun` got a point light at the origin out of it.
         assert_eq!(lights.len(), 0, "the sky should not become a bulb");
@@ -1821,7 +1845,11 @@ viewsettings
         );
         let parsed = parse(&sun_only).expect("should parse");
         let sun = parsed.sun.expect("an env_sun alone is enough");
-        assert!(sun.direction.z < -0.99, "straight down: {:?}", sun.direction);
+        assert!(
+            sun.direction.z < -0.99,
+            "straight down: {:?}",
+            sun.direction
+        );
         assert!((sun.intensity - 1.0).abs() < 0.01, "{}", sun.intensity);
         // The ambient half is the default rather than nothing, so a level with a sun and
         // no `light_environment` is not pitch black on its shaded sides.
@@ -1876,9 +1904,7 @@ viewsettings
         // `QAngle::normalized` clamps pitch to 89 degrees so a view never rolls over the
         // pole. Reusing it for a sun would leave a sun written at -90 degrees slightly off
         // and, worse, make the answer depend on a clamp that is about something else.
-        let source = world(
-            "{\n    \"classname\" \"env_sun\"\n    \"_sun\" \"-90 0 0\"\n}",
-        );
+        let source = world("{\n    \"classname\" \"env_sun\"\n    \"_sun\" \"-90 0 0\"\n}");
         let file = parse(&source).expect("should parse");
         let sun = file.sun.expect("an env_sun has a sun");
         assert!(
@@ -1926,7 +1952,10 @@ viewsettings
         let file = parse(&door).expect("should parse");
         let entity = &file.entities[0];
         assert_eq!(entity.kind, EntityKind::Movable);
-        assert_eq!(entity.keys.get("movedir").map(String::as_str), Some("$forward"));
+        assert_eq!(
+            entity.keys.get("movedir").map(String::as_str),
+            Some("$forward")
+        );
         assert_eq!(entity.keys.get("speed").map(String::as_str), Some("200"));
         assert_eq!(entity.origin.x, 128.0);
         assert_eq!(entity.origin.y, -64.0);
@@ -1937,10 +1966,15 @@ viewsettings
         // the door used to be. The entity keeps the brush and the offset, and applies
         // them where it belongs.
         let (brushes, _, _) = to_map_data(&file);
-        assert!(brushes.is_empty(), "a door must not stand still: {brushes:?}");
+        assert!(
+            brushes.is_empty(),
+            "a door must not stand still: {brushes:?}"
+        );
 
         let moved = crate::entity::Entities::from_file(&file);
-        let built = moved.get(crate::core::types::EntityId(1)).expect("the door");
+        let built = moved
+            .get(crate::core::types::EntityId(1))
+            .expect("the door");
         assert_eq!(built.bounds().mins.x, 64.0, "moved by the origin");
         assert_eq!(built.bounds().mins.y, -128.0);
     }
@@ -1960,8 +1994,16 @@ viewsettings
         assert_eq!(lights.len(), 1, "the worldspawn must not become a lamp");
         assert_eq!(lights[0].position.z, 240.0);
         assert_eq!(lights[0].radius, 320.0);
-        assert!((lights[0].color.x - 1.0).abs() < 0.01, "{:?}", lights[0].color);
-        assert!((lights[0].color.z - 0.588).abs() < 0.02, "{:?}", lights[0].color);
+        assert!(
+            (lights[0].color.x - 1.0).abs() < 0.01,
+            "{:?}",
+            lights[0].color
+        );
+        assert!(
+            (lights[0].color.z - 0.588).abs() < 0.02,
+            "{:?}",
+            lights[0].color
+        );
         assert!(lights[0].intensity > 1.0, "300 watts should be bright");
     }
 
@@ -1992,10 +2034,22 @@ viewsettings
 
     #[test]
     fn textures_are_matched_by_name() {
-        assert_eq!(material_for("concrete/wall_concrete001"), material_index("concrete").unwrap());
-        assert_eq!(material_for("metal/floorMetal001"), material_index("metal").unwrap());
-        assert_eq!(material_for("BRICK/brick001"), material_index("brick").unwrap());
-        assert_eq!(material_for(r"C:\plaster\plaster001"), material_index("plaster").unwrap());
+        assert_eq!(
+            material_for("concrete/wall_concrete001"),
+            material_index("concrete").unwrap()
+        );
+        assert_eq!(
+            material_for("metal/floorMetal001"),
+            material_index("metal").unwrap()
+        );
+        assert_eq!(
+            material_for("BRICK/brick001"),
+            material_index("brick").unwrap()
+        );
+        assert_eq!(
+            material_for(r"C:\plaster\plaster001"),
+            material_index("plaster").unwrap()
+        );
 
         // The specific names win over the general ones, which is the whole point of the
         // order the list is checked in.
@@ -2004,11 +2058,26 @@ viewsettings
             material_index("rust").unwrap(),
             "a rusted metal panel is rust, not bare metal"
         );
-        assert_eq!(material_for("wood/wood crate001"), material_index("wood").unwrap());
-        assert_eq!(material_for("denim/denim001"), material_index("denim").unwrap());
-        assert_eq!(material_for("tile/tile001"), material_index("tile").unwrap());
-        assert_eq!(material_for("gravel/gravel001"), material_index("gravel").unwrap());
-        assert_eq!(material_for("carpet/floorCarpet001"), material_index("carpet").unwrap());
+        assert_eq!(
+            material_for("wood/wood crate001"),
+            material_index("wood").unwrap()
+        );
+        assert_eq!(
+            material_for("denim/denim001"),
+            material_index("denim").unwrap()
+        );
+        assert_eq!(
+            material_for("tile/tile001"),
+            material_index("tile").unwrap()
+        );
+        assert_eq!(
+            material_for("gravel/gravel001"),
+            material_index("gravel").unwrap()
+        );
+        assert_eq!(
+            material_for("carpet/floorCarpet001"),
+            material_index("carpet").unwrap()
+        );
 
         // An unknown name becomes concrete rather than the debug material. A real map
         // names textures this engine has never heard of, and turning all of them magenta
@@ -2018,7 +2087,10 @@ viewsettings
             material_index("concrete").unwrap()
         );
         // The debug material is still reachable, by name.
-        assert_eq!(material_for("debug/debug001"), material_index("debug").unwrap());
+        assert_eq!(
+            material_for("debug/debug001"),
+            material_index("debug").unwrap()
+        );
     }
 
     #[test]
@@ -2039,7 +2111,10 @@ viewsettings
 
     #[test]
     fn a_file_with_no_entities_is_refused() {
-        assert_eq!(parse("// nothing but a comment\n"), Err(VmfError::NoWorldspawn));
+        assert_eq!(
+            parse("// nothing but a comment\n"),
+            Err(VmfError::NoWorldspawn)
+        );
     }
 
     #[test]
@@ -2054,9 +2129,8 @@ viewsettings
 
     #[test]
     fn comments_and_blank_lines_are_skipped() {
-        let text = format!(
-            "{{\n// a comment\n\"classname\" \"worldspawn\" // trailing\n\n{CUBE}\n}}\n"
-        );
+        let text =
+            format!("{{\n// a comment\n\"classname\" \"worldspawn\" // trailing\n\n{CUBE}\n}}\n");
         let file = parse(&text).expect("should parse");
         assert_eq!(file.entities[0].classname, "worldspawn");
         assert_eq!(file.entities[0].brushes.len(), 1);
@@ -2105,7 +2179,15 @@ viewsettings
         assert_eq!(brushes.len(), 2);
         assert_eq!(lights.len(), 1);
         // The floor's top face is its origin, and it is 64 thick below that.
-        assert!((brushes[0].bounds.maxs.z - 0.0).abs() < 0.01, "{:?}", brushes[0].bounds);
-        assert!((brushes[0].bounds.mins.z - -64.0).abs() < 0.01, "{:?}", brushes[0].bounds);
+        assert!(
+            (brushes[0].bounds.maxs.z - 0.0).abs() < 0.01,
+            "{:?}",
+            brushes[0].bounds
+        );
+        assert!(
+            (brushes[0].bounds.mins.z - -64.0).abs() < 0.01,
+            "{:?}",
+            brushes[0].bounds
+        );
     }
 }

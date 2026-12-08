@@ -100,7 +100,10 @@ impl Light {
         if attenuation <= 0.0 {
             return Vec3::ZERO;
         }
-        let lambert = normal.normalize_or_zero().dot(self.position - point).max(0.0);
+        let lambert = normal
+            .normalize_or_zero()
+            .dot(self.position - point)
+            .max(0.0);
         self.color * (attenuation * lambert * self.intensity)
     }
 }
@@ -180,12 +183,8 @@ impl LightSet {
             } else {
                 0.0
             };
-            set.position_radius[slot] = [
-                light.position.x,
-                light.position.y,
-                light.position.z,
-                radius,
-            ];
+            set.position_radius[slot] =
+                [light.position.x, light.position.y, light.position.z, radius];
             let color = if light.color.is_finite() {
                 light.color
             } else {
@@ -256,11 +255,18 @@ mod tests {
         let light = Light::new(Vec3::new(0.0, 0.0, 100.0), 512.0);
         let floor_normal = Vec3::UP;
         let lit = light.contribution(Vec3::ZERO, floor_normal);
-        assert!(lit.z > 0.0, "a light above a floor should light it: {lit:?}");
+        assert!(
+            lit.z > 0.0,
+            "a light above a floor should light it: {lit:?}"
+        );
 
         // The same light under the floor must not, or interiors would glow.
         let below = light.contribution(Vec3::ZERO, Vec3::DOWN);
-        assert_eq!(below, Vec3::ZERO, "light leaked through the floor: {below:?}");
+        assert_eq!(
+            below,
+            Vec3::ZERO,
+            "light leaked through the floor: {below:?}"
+        );
     }
 
     #[test]
@@ -270,7 +276,10 @@ mod tests {
         let brighter = Light::new(Vec3::new(0.0, 0.0, 64.0), 512.0)
             .with_intensity(2.0)
             .contribution(Vec3::ZERO, Vec3::UP);
-        assert!((brighter.x - base.x * 2.0).abs() < 1e-5, "{brighter:?} vs {base:?}");
+        assert!(
+            (brighter.x - base.x * 2.0).abs() < 1e-5,
+            "{brighter:?} vs {base:?}"
+        );
 
         let red = Light::new(Vec3::new(0.0, 0.0, 64.0), 512.0)
             .with_color(Vec3::new(1.0, 0.0, 0.0))
@@ -313,7 +322,10 @@ mod tests {
         // lamp `MAX_LIGHTS - 1` steps along the row.
         let expected = (MAX_LIGHTS - 1) as f32 * 10.0;
         assert_eq!(set.position_radius[MAX_LIGHTS - 1][0], expected);
-        assert!(set.unused_slots_are_zero(), "the dropped slot must stay zeroed");
+        assert!(
+            set.unused_slots_are_zero(),
+            "the dropped slot must stay zeroed"
+        );
         // The overflow reports itself, slot by slot, so the light grid can name
         // packed slots rather than input positions.
         assert_eq!(slots.len(), MAX_LIGHTS + 5);
@@ -371,7 +383,10 @@ mod tests {
     #[test]
     fn the_packed_arrays_are_the_size_the_shader_expects() {
         // Two float4 per light; the cbuffer layout depends on this being exact.
-        assert_eq!(std::mem::size_of::<[f32; 4]>() * MAX_LIGHTS * 2, MAX_LIGHTS * 32);
+        assert_eq!(
+            std::mem::size_of::<[f32; 4]>() * MAX_LIGHTS * 2,
+            MAX_LIGHTS * 32
+        );
         let set = LightSet::empty();
         assert_eq!(set.position_radius.len(), MAX_LIGHTS);
         assert_eq!(set.color_intensity.len(), MAX_LIGHTS);

@@ -100,12 +100,54 @@ impl Face {
     /// That identity is what makes the generated triangles wind outwards, and it
     /// is asserted in the tests rather than assumed.
     pub const ALL: [Face; 6] = [
-        Face { axis: 0, sign: 1, tangent_u: 1, tangent_u_sign: 1, tangent_v: 2, tangent_v_sign: 1 },
-        Face { axis: 0, sign: -1, tangent_u: 2, tangent_u_sign: 1, tangent_v: 1, tangent_v_sign: 1 },
-        Face { axis: 1, sign: 1, tangent_u: 2, tangent_u_sign: 1, tangent_v: 0, tangent_v_sign: 1 },
-        Face { axis: 1, sign: -1, tangent_u: 0, tangent_u_sign: 1, tangent_v: 2, tangent_v_sign: 1 },
-        Face { axis: 2, sign: 1, tangent_u: 0, tangent_u_sign: 1, tangent_v: 1, tangent_v_sign: 1 },
-        Face { axis: 2, sign: -1, tangent_u: 1, tangent_u_sign: 1, tangent_v: 0, tangent_v_sign: 1 },
+        Face {
+            axis: 0,
+            sign: 1,
+            tangent_u: 1,
+            tangent_u_sign: 1,
+            tangent_v: 2,
+            tangent_v_sign: 1,
+        },
+        Face {
+            axis: 0,
+            sign: -1,
+            tangent_u: 2,
+            tangent_u_sign: 1,
+            tangent_v: 1,
+            tangent_v_sign: 1,
+        },
+        Face {
+            axis: 1,
+            sign: 1,
+            tangent_u: 2,
+            tangent_u_sign: 1,
+            tangent_v: 0,
+            tangent_v_sign: 1,
+        },
+        Face {
+            axis: 1,
+            sign: -1,
+            tangent_u: 0,
+            tangent_u_sign: 1,
+            tangent_v: 2,
+            tangent_v_sign: 1,
+        },
+        Face {
+            axis: 2,
+            sign: 1,
+            tangent_u: 0,
+            tangent_u_sign: 1,
+            tangent_v: 1,
+            tangent_v_sign: 1,
+        },
+        Face {
+            axis: 2,
+            sign: -1,
+            tangent_u: 1,
+            tangent_u_sign: 1,
+            tangent_v: 0,
+            tangent_v_sign: 1,
+        },
     ];
 }
 
@@ -133,8 +175,7 @@ impl Mesh {
     pub fn append(&mut self, other: &Mesh) {
         let base = self.vertices.len() as u32;
         self.vertices.extend_from_slice(&other.vertices);
-        self.indices
-            .extend(other.indices.iter().map(|i| i + base));
+        self.indices.extend(other.indices.iter().map(|i| i + base));
     }
 
     /// Turn the whole mesh about the Z axis through `pivot`, by `radians` anticlockwise.
@@ -145,17 +186,15 @@ impl Mesh {
     /// though it had not moved.
     pub fn rotate_z_about(&mut self, radians: f32, pivot: Vec3) {
         let (sin, cos) = radians.sin_cos();
-        let turn = |v: [f32; 3]| {
-            [
-                v[0] * cos - v[1] * sin,
-                v[0] * sin + v[1] * cos,
-                v[2],
-            ]
-        };
+        let turn = |v: [f32; 3]| [v[0] * cos - v[1] * sin, v[0] * sin + v[1] * cos, v[2]];
         for vertex in &mut self.vertices {
             let moved = Vec3::from(vertex.position) - pivot;
             let turned = turn([moved.x, moved.y, moved.z]);
-            vertex.position = [pivot.x + turned[0], pivot.y + turned[1], pivot.z + turned[2]];
+            vertex.position = [
+                pivot.x + turned[0],
+                pivot.y + turned[1],
+                pivot.z + turned[2],
+            ];
             vertex.normal = turn(vertex.normal);
             vertex.tangent = turn(vertex.tangent);
         }
@@ -306,11 +345,11 @@ pub fn build_brush_mesh(brush: &Brush) -> Mesh {
     let size = brush.bounds.size();
     let tint = material_color(brush.material);
     // Albedo goes in rgb untouched so the shader's point lights can add to it, and
-        // the brush's own light level rides in alpha. `light` is stored 0..1; a
-        // negative or oversized value would push the shader past its clamp, so it
-        // is bounded here once for the whole brush.
-        let light = brush.light.clamp(0.0, 1.0);
-        let color = [tint[0], tint[1], tint[2], light];
+    // the brush's own light level rides in alpha. `light` is stored 0..1; a
+    // negative or oversized value would push the shader past its clamp, so it
+    // is bounded here once for the whole brush.
+    let light = brush.light.clamp(0.0, 1.0);
+    let color = [tint[0], tint[1], tint[2], light];
 
     for face in Face::ALL {
         // A face exists only if it has extent across both of its tangent axes.
@@ -337,7 +376,11 @@ pub fn build_brush_mesh(brush: &Brush) -> Mesh {
         // is always `mins`; the signs stay in the table so a face can be flipped
         // without re-deriving its winding.
         let mut start = mins;
-        start[face.axis] = if face.sign > 0 { maxs[face.axis] } else { mins[face.axis] };
+        start[face.axis] = if face.sign > 0 {
+            maxs[face.axis]
+        } else {
+            mins[face.axis]
+        };
 
         // Texture coordinates run in *world* units, so a texture tiles
         // continuously across a wall built from several brushes: the seam
@@ -462,8 +505,16 @@ impl Camera {
         } else {
             90.0
         };
-        c.near = if c.near.is_finite() { c.near.max(0.01) } else { 4.0 };
-        c.far = if c.far.is_finite() { c.far.max(c.near + 1.0) } else { 16384.0 };
+        c.near = if c.near.is_finite() {
+            c.near.max(0.01)
+        } else {
+            4.0
+        };
+        c.far = if c.far.is_finite() {
+            c.far.max(c.near + 1.0)
+        } else {
+            16384.0
+        };
         c.eye = if c.eye.is_finite() { c.eye } else { Vec3::ZERO };
         c
     }
@@ -502,7 +553,10 @@ impl Camera {
 
     /// Eye position offset by the player's eye height, matching `MoveState`.
     pub fn positioned(&self, eye_position: Vec3) -> Camera {
-        Camera { eye: eye_position, ..*self }
+        Camera {
+            eye: eye_position,
+            ..*self
+        }
     }
 }
 
@@ -526,21 +580,19 @@ impl Frustum {
         let clip_z = [m.0[2], m.0[6], m.0[10], m.0[14]];
         let clip_w = [m.0[3], m.0[7], m.0[11], m.0[15]];
 
-        let difference = |a: [f32; 4], b: [f32; 4]| {
-            [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
-        };
+        let difference =
+            |a: [f32; 4], b: [f32; 4]| [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]];
 
         let mut planes = [
             difference(clip_w, clip_x), // left:   w - x >= 0
-            clip_x,                      // right:  x     >= 0
+            clip_x,                     // right:  x     >= 0
             difference(clip_w, clip_y), // bottom: w - y >= 0
-            clip_y,                      // top:    y     >= 0
-            clip_z,                      // near:   z     >= 0
+            clip_y,                     // top:    y     >= 0
+            clip_z,                     // near:   z     >= 0
             difference(clip_w, clip_z), // far:    w - z >= 0
         ];
         for plane in &mut planes {
-            let len =
-                (plane[0] * plane[0] + plane[1] * plane[1] + plane[2] * plane[2]).sqrt();
+            let len = (plane[0] * plane[0] + plane[1] * plane[1] + plane[2] * plane[2]).sqrt();
             if len > 1e-8 {
                 for component in plane.iter_mut() {
                     *component /= len;
@@ -553,7 +605,9 @@ impl Frustum {
     /// True when `point` is inside every plane.
     pub fn contains_point(&self, p: Vec3) -> bool {
         let (x, y, z) = (p.x, p.y, p.z);
-        self.planes.iter().all(|p| p[0] * x + p[1] * y + p[2] * z + p[3] >= 0.0)
+        self.planes
+            .iter()
+            .all(|p| p[0] * x + p[1] * y + p[2] * z + p[3] >= 0.0)
     }
 
     /// True when the sphere is fully outside any plane.
@@ -573,7 +627,9 @@ impl Frustum {
         if self.culls_sphere(c, b.bounding_radius()) {
             return false;
         }
-        b.corners().iter().any(|corner| self.contains_point(*corner))
+        b.corners()
+            .iter()
+            .any(|corner| self.contains_point(*corner))
     }
 }
 
@@ -588,7 +644,10 @@ mod tests {
 
     fn sample_world() -> Vec<Brush> {
         vec![
-            box_brush(Vec3::new(-512.0, -512.0, -64.0), Vec3::new(512.0, 512.0, 0.0)),
+            box_brush(
+                Vec3::new(-512.0, -512.0, -64.0),
+                Vec3::new(512.0, 512.0, 0.0),
+            ),
             box_brush(Vec3::new(128.0, -128.0, 0.0), Vec3::new(256.0, 128.0, 32.0)),
             box_brush(Vec3::new(-64.0, 64.0, 0.0), Vec3::new(64.0, 128.0, 96.0)),
         ]
@@ -626,10 +685,7 @@ mod tests {
 
     #[test]
     fn a_solid_box_has_twelve_triangles() {
-        let mesh = build_brush_mesh(&box_brush(
-            Vec3::ZERO,
-            Vec3::new(32.0, 32.0, 32.0),
-        ));
+        let mesh = build_brush_mesh(&box_brush(Vec3::ZERO, Vec3::new(32.0, 32.0, 32.0)));
         assert_eq!(mesh.triangle_count(), 12);
         assert_eq!(mesh.vertex_count(), 24);
     }
@@ -778,7 +834,11 @@ mod tests {
             "expected {} to drop below {before}",
             raw.vertices.len()
         );
-        assert_eq!(raw.triangle_count(), triangles, "welding must not drop triangles");
+        assert_eq!(
+            raw.triangle_count(),
+            triangles,
+            "welding must not drop triangles"
+        );
     }
 
     #[test]
@@ -854,17 +914,30 @@ mod tests {
 
     #[test]
     fn camera_fov_is_clamped() {
-        let wide = Camera { fov: 400.0, ..Default::default() };
+        let wide = Camera {
+            fov: 400.0,
+            ..Default::default()
+        };
         assert_eq!(wide.sanitized().fov, Camera::MAX_FOV);
-        let narrow = Camera { fov: 1.0, ..Default::default() };
+        let narrow = Camera {
+            fov: 1.0,
+            ..Default::default()
+        };
         assert_eq!(narrow.sanitized().fov, Camera::MIN_FOV);
-        let broken = Camera { fov: f32::NAN, ..Default::default() };
+        let broken = Camera {
+            fov: f32::NAN,
+            ..Default::default()
+        };
         assert_eq!(broken.sanitized().fov, 90.0);
     }
 
     #[test]
     fn camera_near_must_stay_below_far() {
-        let cam = Camera { near: 100.0, far: 10.0, ..Default::default() };
+        let cam = Camera {
+            near: 100.0,
+            far: 10.0,
+            ..Default::default()
+        };
         let c = cam.sanitized();
         assert!(c.far > c.near);
     }
@@ -896,7 +969,11 @@ mod tests {
 
     #[test]
     fn frustum_contains_a_box_in_front() {
-        let cam = Camera { eye: Vec3::ZERO, angles: QAngle::ZERO, ..Default::default() };
+        let cam = Camera {
+            eye: Vec3::ZERO,
+            angles: QAngle::ZERO,
+            ..Default::default()
+        };
         let frustum = cam.frustum(16.0 / 9.0);
         let near_box = Aabb::new(Vec3::new(90.0, -16.0, -16.0), Vec3::new(110.0, 16.0, 16.0));
         assert!(frustum.intersects_box(&near_box));
@@ -904,9 +981,16 @@ mod tests {
 
     #[test]
     fn frustum_rejects_a_box_behind_and_one_too_far() {
-        let cam = Camera { eye: Vec3::ZERO, angles: QAngle::ZERO, ..Default::default() };
+        let cam = Camera {
+            eye: Vec3::ZERO,
+            angles: QAngle::ZERO,
+            ..Default::default()
+        };
         let frustum = cam.frustum(16.0 / 9.0);
-        let behind = Aabb::new(Vec3::new(-110.0, -16.0, -16.0), Vec3::new(-90.0, 16.0, 16.0));
+        let behind = Aabb::new(
+            Vec3::new(-110.0, -16.0, -16.0),
+            Vec3::new(-90.0, 16.0, 16.0),
+        );
         assert!(!frustum.intersects_box(&behind));
         let too_far = Aabb::new(
             Vec3::new(1_000_000.0, -16.0, -16.0),
@@ -917,9 +1001,16 @@ mod tests {
 
     #[test]
     fn frustum_rejects_a_box_off_to_the_side() {
-        let cam = Camera { eye: Vec3::ZERO, angles: QAngle::ZERO, ..Default::default() };
+        let cam = Camera {
+            eye: Vec3::ZERO,
+            angles: QAngle::ZERO,
+            ..Default::default()
+        };
         let frustum = cam.frustum(16.0 / 9.0);
-        let side = Aabb::new(Vec3::new(100.0, 5_000.0, -16.0), Vec3::new(120.0, 5_016.0, 16.0));
+        let side = Aabb::new(
+            Vec3::new(100.0, 5_000.0, -16.0),
+            Vec3::new(120.0, 5_016.0, 16.0),
+        );
         assert!(!frustum.intersects_box(&side));
     }
 
@@ -927,7 +1018,11 @@ mod tests {
     fn frustum_keeps_a_box_that_straddles_the_edge() {
         // A box only half off screen still has a visible part, so it must not be
         // culled; this is the property that keeps the cheap test correct.
-        let cam = Camera { eye: Vec3::ZERO, angles: QAngle::ZERO, ..Default::default() };
+        let cam = Camera {
+            eye: Vec3::ZERO,
+            angles: QAngle::ZERO,
+            ..Default::default()
+        };
         let frustum = cam.frustum(1.0);
         let straddle = Aabb::new(Vec3::new(100.0, -40.0, -8.0), Vec3::new(140.0, 40.0, 8.0));
         assert!(frustum.intersects_box(&straddle));
@@ -935,7 +1030,11 @@ mod tests {
 
     #[test]
     fn sphere_culling_uses_the_radius() {
-        let cam = Camera { eye: Vec3::ZERO, angles: QAngle::ZERO, ..Default::default() };
+        let cam = Camera {
+            eye: Vec3::ZERO,
+            angles: QAngle::ZERO,
+            ..Default::default()
+        };
         let frustum = cam.frustum(1.0);
         // Yaw 0 looks down +X. Straight ahead at 100 units is far inside every
         // plane, so the 8-unit radius cannot push it out.
@@ -949,7 +1048,11 @@ mod tests {
 
     #[test]
     fn a_tiny_near_plane_still_produces_a_finite_matrix() {
-        let cam = Camera { near: 0.0001, far: 10.0, ..Default::default() };
+        let cam = Camera {
+            near: 0.0001,
+            far: 10.0,
+            ..Default::default()
+        };
         let m = cam.projection(1.0);
         assert!(m.0.iter().all(|v| v.is_finite()));
     }

@@ -11,7 +11,7 @@ use crate::net::protocol::{
     decode_connect_ok, decode_player_names, decode_pong, decode_server_info,
     decode_snapshot_with_base, encode_batch_into, encode_client_info, encode_connect,
     encode_disconnect, fnv1a_hash, sanitize_name, snapshot_base_tick, BatchCmd, PlayerState,
-    ProtocolError, Snapshot, TICKRATE, MAX_CMDS_IN_PACKET, MAX_PACKET,
+    ProtocolError, Snapshot, MAX_CMDS_IN_PACKET, MAX_PACKET, TICKRATE,
 };
 use crate::physics::brush::Brush;
 use crate::physics::movement::{player_move, MoveConfig, MoveState};
@@ -264,7 +264,11 @@ impl GameClient {
                         mix(a.angles.yaw, b.angles.yaw),
                         mix(a.angles.roll, b.angles.roll),
                     ),
-                    buttons: if fraction >= 0.5 { b.buttons } else { a.buttons },
+                    buttons: if fraction >= 0.5 {
+                        b.buttons
+                    } else {
+                        a.buttons
+                    },
                     velocity: Vec3::new(
                         mix(a.velocity.x, b.velocity.x),
                         mix(a.velocity.y, b.velocity.y),
@@ -548,8 +552,13 @@ impl GameClient {
         // restart has to read the state first and then mutate it, because
         // the state carries the name the new attempt fetches.
         if self.download.is_none() {
-            if let MapState::Downloading { name, hash, attempts, last_request, .. } =
-                &self.map_state
+            if let MapState::Downloading {
+                name,
+                hash,
+                attempts,
+                last_request,
+                ..
+            } = &self.map_state
             {
                 // A plain if here rather than a method chain: the attempt cap
                 // is a Failed state, not another Downloading one.
@@ -607,7 +616,9 @@ impl GameClient {
                 // Bytes in: update the progress report. The clock is not
                 // touched here - a stalled attempt is judged by `progressed`.
                 if let MapState::Downloading {
-                    received, total: promised, ..
+                    received,
+                    total: promised,
+                    ..
                 } = &mut self.map_state
                 {
                     *received = count;
@@ -648,7 +659,13 @@ impl GameClient {
                 // function opens the next one, and the attempt cap bounds
                 // how many of those can happen.
                 self.download = None;
-                if let MapState::Downloading { name, hash, attempts, .. } = &self.map_state {
+                if let MapState::Downloading {
+                    name,
+                    hash,
+                    attempts,
+                    ..
+                } = &self.map_state
+                {
                     let name = name.clone();
                     let hash = *hash;
                     let attempts = attempts + 1;
@@ -676,9 +693,10 @@ impl GameClient {
         // the server picked carries this client's own name, keep announcing it.
         // The roster holds sanitized names, so the answer is compared with what
         // would have arrived there rather than with the raw string.
-        self.name_confirmed = self.names.get(&self.id).is_some_and(|taken| {
-            *taken == sanitize_name(&self.name)
-        });
+        self.name_confirmed = self
+            .names
+            .get(&self.id)
+            .is_some_and(|taken| *taken == sanitize_name(&self.name));
         true
     }
 
@@ -887,7 +905,10 @@ mod tests {
 
     fn floor() -> Vec<Brush> {
         vec![Brush::solid(
-            Aabb::new(Vec3::new(-512.0, -512.0, -64.0), Vec3::new(512.0, 512.0, 0.0)),
+            Aabb::new(
+                Vec3::new(-512.0, -512.0, -64.0),
+                Vec3::new(512.0, 512.0, 0.0),
+            ),
             0,
         )]
     }
@@ -975,7 +996,10 @@ mod tests {
             ([127, 0, 0, 1], 0).into(),
             vec![
                 Brush::solid(
-                    Aabb::new(Vec3::new(-512.0, -512.0, -64.0), Vec3::new(512.0, 512.0, 0.0)),
+                    Aabb::new(
+                        Vec3::new(-512.0, -512.0, -64.0),
+                        Vec3::new(512.0, 512.0, 0.0),
+                    ),
                     0,
                 ),
                 Brush::solid(
@@ -1259,8 +1283,7 @@ mod tests {
         let base_tick = 42u32;
         let receiver = UdpSocket::bind("127.0.0.1:0").expect("receiver");
         let server_addr = receiver.local_addr().expect("address");
-        let mut client =
-            GameClient::new(server_addr, "Tester".to_string()).expect("client");
+        let mut client = GameClient::new(server_addr, "Tester".to_string()).expect("client");
         client.connection = Connection::Connected;
         client.next_ping = Instant::now() + Duration::from_secs(3600);
         let snapshot = Snapshot {

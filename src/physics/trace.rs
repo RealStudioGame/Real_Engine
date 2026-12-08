@@ -42,7 +42,8 @@ pub fn blocks_player(c: Contents) -> bool {
 /// True when the contents stop a line of sight / bullet trace.
 #[inline]
 pub fn blocks_sight(c: Contents) -> bool {
-    c & (CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_MONSTER | CONTENTS_DEBRIS) != 0
+    c & (CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_MONSTER | CONTENTS_DEBRIS)
+        != 0
 }
 
 /// The swept hull used for a trace, in local space. `mins` is usually zero or
@@ -92,10 +93,7 @@ impl Hull {
 
     #[inline]
     pub fn size_xy(&self) -> (f32, f32) {
-        (
-            self.maxs.x - self.mins.x,
-            self.maxs.y - self.mins.y,
-        )
+        (self.maxs.x - self.mins.x, self.maxs.y - self.mins.y)
     }
 
     /// Foot position of a hull whose origin is at `origin`.

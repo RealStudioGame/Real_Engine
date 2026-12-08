@@ -20,6 +20,11 @@ path = "../src/lib.rs"
 [workspace]
 
 [dependencies]
+# The test target compiles the engine's own `src` tree, so it needs the same
+# non-Windows dependencies the runtime crate declares. The VBSP reader unpacks a
+# map's embedded pakfile with `zip` and its LZMA lump with `lzma-rs`.
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
+lzma-rs = "0.3"
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D11",

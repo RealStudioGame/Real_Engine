@@ -102,11 +102,7 @@ impl BspTree {
             });
             return tree;
         }
-        let bounds = Aabb::from_points(
-            brushes
-                .iter()
-                .flat_map(|b| b.bounds.corners()),
-        );
+        let bounds = Aabb::from_points(brushes.iter().flat_map(|b| b.bounds.corners()));
         let indices: Vec<u32> = (0..brushes.len() as u32).collect();
         tree.split(indices, bounds, 0);
         tree
@@ -204,8 +200,22 @@ impl BspTree {
         let front_indices = front;
         let back_indices = back;
 
-        let front_box = child_bounds(&front_indices, &self.brushes, bounds, axis_index, coordinate, true);
-        let back_box = child_bounds(&back_indices, &self.brushes, bounds, axis_index, coordinate, false);
+        let front_box = child_bounds(
+            &front_indices,
+            &self.brushes,
+            bounds,
+            axis_index,
+            coordinate,
+            true,
+        );
+        let back_box = child_bounds(
+            &back_indices,
+            &self.brushes,
+            bounds,
+            axis_index,
+            coordinate,
+            false,
+        );
 
         let front_child = self.split(front_indices, front_box, depth + 1);
         let back_child = self.split(back_indices, back_box, depth + 1);
@@ -248,71 +258,71 @@ impl BspTree {
         self.walk_leaves(node.children.1, out);
     }
 
-/// Brush indices the ray could hit, gathered in tree order.
-///
-/// Exposed so the collision layer can use the tree as an accelerator while
-/// still doing its own swept tests.
-pub fn candidate_brushes(&self, ray: &Ray) -> Vec<u32> {
-    let mut out = Vec::new();
-    self.candidate_brushes_into(ray, &mut out);
-    out
-}
-
-/// [`candidate_brushes`], appending into a buffer the caller owns.
-///
-/// The separating-out is what makes this worth having: `candidate_brushes` needs a
-/// list to hold the brushes *and* another to deduplicate them, so calling it per
-/// trace cost two allocations on a path the player's own movement takes several
-/// times a tick. Here only the caller's buffer is written, and the deduplicating
-/// set comes from the shared pool.
-pub fn candidate_brushes_into(&self, ray: &Ray, out: &mut Vec<u32>) {
-    if self.nodes.is_empty() {
-        return;
+    /// Brush indices the ray could hit, gathered in tree order.
+    ///
+    /// Exposed so the collision layer can use the tree as an accelerator while
+    /// still doing its own swept tests.
+    pub fn candidate_brushes(&self, ray: &Ray) -> Vec<u32> {
+        let mut out = Vec::new();
+        self.candidate_brushes_into(ray, &mut out);
+        out
     }
-    // A node has to be kept whenever the *hull* could reach it, not just when the
-    // centre line crosses it. Without this the tree drops a ceiling the player
-    // would otherwise walk into, because the ray alone runs below it.
-    //
-    // The hull is not symmetric about the ray, so the swept region runs from
-    // `hull.mins` at the start to `hull.maxs` at the end rather than growing the
-    // segment equally in every direction.
-    let hull = ray.hull.filter(|h| *h != crate::physics::trace::Hull::NULL);
-    let swept = match hull {
-        Some(hull) => Aabb::new(
-            ray.start.min(ray.end) + hull.mins,
-            ray.start.max(ray.end) + hull.maxs,
-        ),
-        None => Aabb::new(ray.start.min(ray.end), ray.start.max(ray.end)),
-    };
-    crate::core::scratch::with(|visited| {
-        self.walk(0, ray, swept, hull.is_some(), visited);
-        // A brush carried into both subtrees shows up twice; the collision layer
-        // would test it twice, which is only wasted work, not a wrong answer.
-        out.extend_from_slice(visited);
-    });
-}
 
-fn walk(&self, node_index: u16, ray: &Ray, swept: Aabb, thick: bool, out: &mut Vec<u32>) {
-    let node = &self.nodes[node_index as usize];
-    // A thick ray is tested by whether the hull's swept region overlaps the node.
-    // A plain line may use the tighter centre-line test, which for a hull would
-    // wrongly discard a node the hull itself can reach.
-    let reachable = if thick {
-        swept.overlaps(&node.bounds)
-    } else {
-        ray_hits_bounds(ray, node.bounds)
-    };
-    if !reachable {
-        return;
+    /// [`candidate_brushes`], appending into a buffer the caller owns.
+    ///
+    /// The separating-out is what makes this worth having: `candidate_brushes` needs a
+    /// list to hold the brushes *and* another to deduplicate them, so calling it per
+    /// trace cost two allocations on a path the player's own movement takes several
+    /// times a tick. Here only the caller's buffer is written, and the deduplicating
+    /// set comes from the shared pool.
+    pub fn candidate_brushes_into(&self, ray: &Ray, out: &mut Vec<u32>) {
+        if self.nodes.is_empty() {
+            return;
+        }
+        // A node has to be kept whenever the *hull* could reach it, not just when the
+        // centre line crosses it. Without this the tree drops a ceiling the player
+        // would otherwise walk into, because the ray alone runs below it.
+        //
+        // The hull is not symmetric about the ray, so the swept region runs from
+        // `hull.mins` at the start to `hull.maxs` at the end rather than growing the
+        // segment equally in every direction.
+        let hull = ray.hull.filter(|h| *h != crate::physics::trace::Hull::NULL);
+        let swept = match hull {
+            Some(hull) => Aabb::new(
+                ray.start.min(ray.end) + hull.mins,
+                ray.start.max(ray.end) + hull.maxs,
+            ),
+            None => Aabb::new(ray.start.min(ray.end), ray.start.max(ray.end)),
+        };
+        crate::core::scratch::with(|visited| {
+            self.walk(0, ray, swept, hull.is_some(), visited);
+            // A brush carried into both subtrees shows up twice; the collision layer
+            // would test it twice, which is only wasted work, not a wrong answer.
+            out.extend_from_slice(visited);
+        });
     }
-    if !node.is_node {
+
+    fn walk(&self, node_index: u16, ray: &Ray, swept: Aabb, thick: bool, out: &mut Vec<u32>) {
+        let node = &self.nodes[node_index as usize];
+        // A thick ray is tested by whether the hull's swept region overlaps the node.
+        // A plain line may use the tighter centre-line test, which for a hull would
+        // wrongly discard a node the hull itself can reach.
+        let reachable = if thick {
+            swept.overlaps(&node.bounds)
+        } else {
+            ray_hits_bounds(ray, node.bounds)
+        };
+        if !reachable {
+            return;
+        }
+        if !node.is_node {
+            out.extend_from_slice(&node.brushes);
+            return;
+        }
+        // Brushes sitting on the plane belong to the node itself.
         out.extend_from_slice(&node.brushes);
-        return;
-    }
-    // Brushes sitting on the plane belong to the node itself.
-    out.extend_from_slice(&node.brushes);
 
-let start = ray.start[node.axis];
+        let start = ray.start[node.axis];
         let end = ray.end[node.axis];
         // `children.0` is the far side of the plane and `children.1` the near one.
         let far = node.children.0;
@@ -416,7 +426,11 @@ fn ray_hits_bounds(ray: &Ray, bounds: Aabb) -> bool {
 /// This is the tree's own answer for a line trace. The collision layer still runs
 /// its swept-hull test on the brushes this returns, because "which brushes could
 /// this ray touch" and "what does the player hit" are different questions.
-pub fn blocking_contents(tree: &BspTree, ray: &Ray, contents_filter: Option<Contents>) -> Option<Contents> {
+pub fn blocking_contents(
+    tree: &BspTree,
+    ray: &Ray,
+    contents_filter: Option<Contents>,
+) -> Option<Contents> {
     let mut best: Option<(f32, Contents)> = None;
     for index in tree.candidate_brushes(ray) {
         let brush = &tree.brushes()[index as usize];
@@ -504,13 +518,19 @@ mod tests {
         let tree = BspTree::build(&[]);
         assert_eq!(tree.node_count(), 1);
         assert_eq!(tree.leaf_count(), 1);
-        assert!(tree.candidate_brushes(&Ray::line(Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0))).is_empty());
+        assert!(tree
+            .candidate_brushes(&Ray::line(Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0)))
+            .is_empty());
     }
 
     #[test]
     fn a_few_brushes_stay_in_one_leaf() {
         let tree = BspTree::build(&row(3, 64.0));
-        assert_eq!(tree.leaf_count(), 1, "three brushes are not worth splitting");
+        assert_eq!(
+            tree.leaf_count(),
+            1,
+            "three brushes are not worth splitting"
+        );
         assert_eq!(tree.depth(), 0);
     }
 
@@ -547,7 +567,10 @@ mod tests {
         let unique: std::collections::HashSet<u32> = seen.iter().copied().collect();
         assert_eq!(unique.len(), brushes.len(), "a brush was duplicated");
         for index in unique {
-            assert!((index as usize) < brushes.len(), "index {index} out of range");
+            assert!(
+                (index as usize) < brushes.len(),
+                "index {index} out of range"
+            );
         }
     }
 
@@ -581,14 +604,20 @@ mod tests {
     fn a_ray_that_misses_the_row_finds_nothing() {
         let tree = BspTree::build(&row(32, 64.0));
         // Well above the boxes, which only reach z = 32.
-        let ray = Ray::line(Vec3::new(-100.0, 16.0, 500.0), Vec3::new(1000.0, 16.0, 500.0));
+        let ray = Ray::line(
+            Vec3::new(-100.0, 16.0, 500.0),
+            Vec3::new(1000.0, 16.0, 500.0),
+        );
         assert!(tree.candidate_brushes(&ray).is_empty());
     }
 
     #[test]
     fn a_ray_pointing_away_from_everything_is_rejected_cheaply() {
         let tree = BspTree::build(&row(32, 64.0));
-        let ray = Ray::line(Vec3::new(-1000.0, 16.0, 16.0), Vec3::new(-500.0, 16.0, 16.0));
+        let ray = Ray::line(
+            Vec3::new(-1000.0, 16.0, 16.0),
+            Vec3::new(-500.0, 16.0, 16.0),
+        );
         assert!(tree.candidate_brushes(&ray).is_empty());
     }
 
@@ -610,7 +639,10 @@ mod tests {
             box_at(Vec3::new(300.0, 0.0, 0.0), Vec3::new(332.0, 32.0, 32.0)),
         ]);
         let ray = Ray::line(Vec3::ZERO, Vec3::new(900.0, 16.0, 16.0));
-        assert_eq!(blocking_contents(&tree, &ray, Some(CONTENTS_SOLID)), Some(CONTENTS_SOLID));
+        assert_eq!(
+            blocking_contents(&tree, &ray, Some(CONTENTS_SOLID)),
+            Some(CONTENTS_SOLID)
+        );
         assert_eq!(
             ray_box_fraction(&ray, tree.brushes()[1].bounds),
             Some(100.0 / 900.0),

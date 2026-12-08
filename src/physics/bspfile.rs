@@ -1,4 +1,4 @@
-﻿//! The binary `.bsp` format: the same map as [`crate::physics::map`], compiled.
+//! The binary `.bsp` format: the same map as [`crate::physics::map`], compiled.
 //!
 //! Valve's `.bsp` stores a compiled tree and a vertex-lit mesh, because their
 //! renderer needs both. This engine rebuilds its collision tree from brush bounds
@@ -178,11 +178,19 @@ pub fn write(map: &MapData) -> Vec<u8> {
     put_u32(&mut out, brush_offset, brush_count);
     at = brush_offset + 4;
     for brush in &map.brushes {
-        for v in [brush.bounds.mins.x, brush.bounds.mins.y, brush.bounds.mins.z] {
+        for v in [
+            brush.bounds.mins.x,
+            brush.bounds.mins.y,
+            brush.bounds.mins.z,
+        ] {
             put_f32(&mut out, at, v);
             at += 4;
         }
-        for v in [brush.bounds.maxs.x, brush.bounds.maxs.y, brush.bounds.maxs.z] {
+        for v in [
+            brush.bounds.maxs.x,
+            brush.bounds.maxs.y,
+            brush.bounds.maxs.z,
+        ] {
             put_f32(&mut out, at, v);
             at += 4;
         }
@@ -228,7 +236,7 @@ pub fn read(bytes: &[u8]) -> Result<MapData, BspError> {
             had: bytes.len(),
         });
     }
-if get_u32(bytes, 0)? != MAGIC {
+    if get_u32(bytes, 0)? != MAGIC {
         // A Valve-compiled `.bsp` is a completely different format that happens to
         // share the extension. Recognising it turns "this is not a .bsp file" into
         // something a player can act on, and these files ship beside the `.vmf`
@@ -323,7 +331,11 @@ fn read_brushes(body: &[u8], count: u32, out: &mut Vec<Brush>) -> Result<(), Bsp
     }
     let mut at = 4;
     for _ in 0..count {
-        let mins = Vec3::new(f32_at(body, at)?, f32_at(body, at + 4)?, f32_at(body, at + 8)?);
+        let mins = Vec3::new(
+            f32_at(body, at)?,
+            f32_at(body, at + 4)?,
+            f32_at(body, at + 8)?,
+        );
         let maxs = Vec3::new(
             f32_at(body, at + 12)?,
             f32_at(body, at + 16)?,
@@ -335,7 +347,11 @@ fn read_brushes(body: &[u8], count: u32, out: &mut Vec<Brush>) -> Result<(), Bsp
         let light = f32_at(body, at + 36)?;
         let mut brush = Brush::new(Aabb::new(mins, maxs), contents);
         brush.material = material;
-        brush.entity = if entity == 0 { None } else { Some(entity as u16) };
+        brush.entity = if entity == 0 {
+            None
+        } else {
+            Some(entity as u16)
+        };
         brush.light = light;
         out.push(brush);
         at += BRUSH_BYTES;
@@ -362,7 +378,11 @@ fn read_lights(body: &[u8], count: u32, out: &mut Vec<MapLight>) -> Result<(), B
     }
     let mut at = 4;
     for _ in 0..count {
-        let position = Vec3::new(f32_at(body, at)?, f32_at(body, at + 4)?, f32_at(body, at + 8)?);
+        let position = Vec3::new(
+            f32_at(body, at)?,
+            f32_at(body, at + 4)?,
+            f32_at(body, at + 8)?,
+        );
         let color = Vec3::new(
             f32_at(body, at + 12)?,
             f32_at(body, at + 16)?,
@@ -481,7 +501,7 @@ mod tests {
                 position: Vec3::new(9.0, 8.0, 7.0),
                 color: Vec3::new(0.1, 0.2, 0.3),
                 radius: 111.0,
-intensity: 2.5,
+                intensity: 2.5,
             }],
             surfaces: Vec::new(),
             material_names: Vec::new(),
@@ -489,7 +509,10 @@ intensity: 2.5,
             sun: None,
         };
         let decoded = read(&write(&map)).expect("should read back");
-        assert_eq!(decoded.brushes[0].contents, crate::physics::trace::CONTENTS_WATER);
+        assert_eq!(
+            decoded.brushes[0].contents,
+            crate::physics::trace::CONTENTS_WATER
+        );
         assert_eq!(decoded.brushes[0].entity, Some(7));
         assert_eq!(decoded.brushes[0].light, 0.25);
         assert_eq!(decoded.brushes[0].material, 3);
@@ -501,7 +524,10 @@ intensity: 2.5,
     fn a_file_that_is_not_a_bsp_is_said_to_be_so() {
         // MapData is not PartialEq, so the error is matched out rather than the
         // whole Result.
-        assert!(matches!(read(b"not a bsp file at all"), Err(BspError::NotABsp)));
+        assert!(matches!(
+            read(b"not a bsp file at all"),
+            Err(BspError::NotABsp)
+        ));
         assert!(matches!(read(&[]), Err(BspError::Truncated { .. })));
     }
 
@@ -512,14 +538,17 @@ intensity: 2.5,
         assert!(matches!(read(&bytes), Err(BspError::Version { .. })));
     }
 
-#[test]
+    #[test]
     fn a_truncated_file_is_refused_rather_than_read_half_of() {
         let bytes = write(&sample());
         // A file cut in half has to be an error: reading whatever survived would
         // silently load a map with half its brushes missing.
         let cut = &bytes[..bytes.len() / 2];
         assert!(
-            matches!(read(cut), Err(BspError::Truncated { .. }) | Err(BspError::BadSection { .. })),
+            matches!(
+                read(cut),
+                Err(BspError::Truncated { .. }) | Err(BspError::BadSection { .. })
+            ),
             "got {:?}",
             read(cut)
         );
@@ -533,7 +562,10 @@ intensity: 2.5,
         put_u32(&mut bytes, brush_section + 12, 0xffff_ffff);
         assert!(matches!(
             read(&bytes),
-            Err(BspError::BadCount { what: "brushes", .. })
+            Err(BspError::BadCount {
+                what: "brushes",
+                ..
+            })
         ));
     }
 
@@ -542,13 +574,10 @@ intensity: 2.5,
         let mut bytes = write(&sample());
         let spawn_section = HEADER_BYTES;
         put_u32(&mut bytes, spawn_section + 4, 0xffff_0000);
-        assert!(matches!(
-            read(&bytes),
-            Err(BspError::BadSection { .. })
-        ));
+        assert!(matches!(read(&bytes), Err(BspError::BadSection { .. })));
     }
 
-#[test]
+    #[test]
     fn an_unknown_section_is_skipped_not_refused() {
         // This is what lets a later version add something without breaking the files
         // that do not have it, which is the whole reason there is a section table.
@@ -561,7 +590,10 @@ intensity: 2.5,
         put_u32(&mut bytes, lights_entry, 77);
         let decoded = read(&bytes).expect("an unknown section should be skipped");
         assert_eq!(decoded.brushes.len(), sample().brushes.len());
-        assert!(decoded.lights.is_empty(), "the skipped section holds the lights");
+        assert!(
+            decoded.lights.is_empty(),
+            "the skipped section holds the lights"
+        );
         assert!(expected > 0, "the demo map should have lights to hide");
     }
 
@@ -571,4 +603,3 @@ intensity: 2.5,
         assert_eq!(&bytes[..4], b"RBSP");
     }
 }
-

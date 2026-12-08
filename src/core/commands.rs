@@ -1,4 +1,4 @@
-﻿//! The engine commands the console offers, and the settings they drive.
+//! The engine commands the console offers, and the settings they drive.
 //!
 //! Commands and cvars are registered into [`crate::core::cvar`], which is what a
 //! Source player types against. This module registers the built-in set on top of
@@ -16,7 +16,7 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::core::console::{Console, LineKind};
-use crate::core::cvar::{ConVar, CvarSystem, CVarFlags};
+use crate::core::cvar::{CVarFlags, ConVar, CvarSystem};
 
 /// Where a command writes its output.
 ///
@@ -224,11 +224,27 @@ fn register_cvars() {
     cvar("r_drawconsole", "1", "Whether the console is visible");
     cvar("cl_showfps", "0", "Draw a frames-per-second counter");
     cvar("sv_gravity", "800", "Gravity in units per second squared");
-    cvar("sv_maxspeed", "320", "Maximum ground speed in units per second");
-cvar("host_timescale", "1", "Simulation speed multiplier");
-    cvar("cl_showinput", "0", "Print the view angles and mouse source each frame");
-    cvar("cl_grabcursor", "1", "Confine the cursor to the window while playing");
-    cvar("r_lights", "1", "Whether the map's point lights are switched on");
+    cvar(
+        "sv_maxspeed",
+        "320",
+        "Maximum ground speed in units per second",
+    );
+    cvar("host_timescale", "1", "Simulation speed multiplier");
+    cvar(
+        "cl_showinput",
+        "0",
+        "Print the view angles and mouse source each frame",
+    );
+    cvar(
+        "cl_grabcursor",
+        "1",
+        "Confine the cursor to the window while playing",
+    );
+    cvar(
+        "r_lights",
+        "1",
+        "Whether the map's point lights are switched on",
+    );
     cvar(
         "r_rain",
         "0",
@@ -236,15 +252,23 @@ cvar("host_timescale", "1", "Simulation speed multiplier");
          the map rather than like a storm: weather belongs to a place that asks for it, \
          and a map with rain in it says so in its own script",
     );
-    cvar("r_exposure", "1.6", "Brightness of the final image, before the tone curve");
+    cvar(
+        "r_exposure",
+        "1.6",
+        "Brightness of the final image, before the tone curve",
+    );
     cvar(
         "r_maxfps",
         "120",
         "Frame ceiling; 0 presents as fast as the device allows, which runs hot",
     );
-    cvar("r_pbr", "1", "Whether surfaces use their texture maps rather than a flat colour");
-cvar("s_volume", "0.7", "Loudness of generated sound");
-cvar("r_showtextures", "1", "Whether surfaces draw their maps; 0 is flat colour, for telling a texture problem from a lighting one");
+    cvar(
+        "r_pbr",
+        "1",
+        "Whether surfaces use their texture maps rather than a flat colour",
+    );
+    cvar("s_volume", "0.7", "Loudness of generated sound");
+    cvar("r_showtextures", "1", "Whether surfaces draw their maps; 0 is flat colour, for telling a texture problem from a lighting one");
     cvar("con_lines", "256", "Lines kept in the console scrollback");
     cvar("engine_version", "0.1.0", "Engine version string");
     // Cheats stay off unless `-dev` was on the command line; see `crate::core::launch`.
@@ -271,9 +295,14 @@ cvar("r_showtextures", "1", "Whether surfaces draw their maps; 0 is flat colour,
 fn register_commands() {
     use crate::core::cvar::{register_command, CVarFlags};
 
-    register_command("echo", "Prints its arguments", CVarFlags::NONE, |_, args| {
-        say_ok(args);
-    });
+    register_command(
+        "echo",
+        "Prints its arguments",
+        CVarFlags::NONE,
+        |_, args| {
+            say_ok(args);
+        },
+    );
 
     register_command("clear", "Empties the console", CVarFlags::NONE, |_, _| {
         if let Some(console) = active().lock().unwrap().as_ref() {
@@ -374,7 +403,7 @@ fn register_commands() {
         },
     );
 
-register_command(
+    register_command(
         "reset",
         "Restores a cvar to its default",
         CVarFlags::NONE,
@@ -397,18 +426,16 @@ register_command(
         },
     );
 
-// `exec` is registered by `crate::core::cfg`, which resolves the file
+    // `exec` is registered by `crate::core::cfg`, which resolves the file
     // across the cfg search paths and supports several names per line.
 
-register_command(
+    register_command(
         "dev",
         "Turns on cheats; needs -dev on the command line",
         CVarFlags::NONE,
         |sys, _| {
             if !crate::core::launch::dev_session() {
-                say_error(
-                    "Cheats are not available. Restart with -dev on the command line.",
-                );
+                say_error("Cheats are not available. Restart with -dev on the command line.");
                 return;
             }
             if crate::core::launch::enable_cheats_with(sys) {
@@ -467,7 +494,11 @@ register_command(
             say_ok(format!(
                 "developer = {level:?}, sv_cheats = {}, console log {}",
                 u8::from(cheats),
-                if level.shows_console_log() { "on" } else { "off" },
+                if level.shows_console_log() {
+                    "on"
+                } else {
+                    "off"
+                },
             ));
         },
     );
@@ -483,7 +514,7 @@ register_command(
             let name = sys
                 .get_string("engine_name")
                 .unwrap_or_else(|| "Real Engine".to_string());
-say_ok(format!("{name} version {version} (Z up, left handed)"));
+            say_ok(format!("{name} version {version} (Z up, left handed)"));
         },
     );
 
@@ -564,8 +595,8 @@ pub fn settings() -> Settings {
         grab_cursor: sys.find("cl_grabcursor").map(|c| c.bool()).unwrap_or(true),
         gravity: read("sv_gravity").unwrap_or(800.0).max(1.0),
         max_speed: read("sv_maxspeed").unwrap_or(320.0).max(1.0),
-timescale: read("host_timescale").unwrap_or(1.0).max(0.01),
-lights: sys.find("r_lights").map(|c| c.bool()).unwrap_or(true),
+        timescale: read("host_timescale").unwrap_or(1.0).max(0.01),
+        lights: sys.find("r_lights").map(|c| c.bool()).unwrap_or(true),
         rain: read("r_rain").unwrap_or(0.0).clamp(0.0, 1.0),
         exposure: read("r_exposure").unwrap_or(1.6).clamp(0.1, 4.0),
         // Zero is a real answer here rather than a missing one: it means "no ceiling",
@@ -573,10 +604,7 @@ lights: sys.find("r_lights").map(|c| c.bool()).unwrap_or(true),
         // makes the machine run hot.
         max_fps: read("r_maxfps").unwrap_or(120.0).max(0.0),
         pbr: sys.find("r_pbr").map(|c| c.bool()).unwrap_or(true),
-        textures: sys
-            .find("r_showtextures")
-            .map(|c| c.bool())
-            .unwrap_or(true),
+        textures: sys.find("r_showtextures").map(|c| c.bool()).unwrap_or(true),
         volume: read("s_volume").unwrap_or(0.7).clamp(0.0, 1.0),
     }
 }
@@ -678,7 +706,7 @@ mod tests {
         }
     }
 
-impl Drop for TestConsole {
+    impl Drop for TestConsole {
         fn drop(&mut self) {
             // Release the console before the serialisation guard so a failing test
             // cannot leave a command callback holding its lock.
@@ -686,21 +714,24 @@ impl Drop for TestConsole {
         }
     }
 
-/// Take the global test lock and publish a console for this test.
-///
-/// The cheat state is cleared too: a previous test may have run `dev`, and the
-/// flag is process-global, so a test that expects cheats to be off has to say so.
-fn fresh() -> TestConsole {
-    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let console = Arc::new(Mutex::new(Console::new()));
-    attach(console.clone());
-    register_builtins();
-    crate::core::launch::clear_session();
-    let _ = crate::core::cvar::set_cvar("sv_cheats", "0");
-    TestConsole { console, _guard: guard }
-}
+    /// Take the global test lock and publish a console for this test.
+    ///
+    /// The cheat state is cleared too: a previous test may have run `dev`, and the
+    /// flag is process-global, so a test that expects cheats to be off has to say so.
+    fn fresh() -> TestConsole {
+        let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let console = Arc::new(Mutex::new(Console::new()));
+        attach(console.clone());
+        register_builtins();
+        crate::core::launch::clear_session();
+        let _ = crate::core::cvar::set_cvar("sv_cheats", "0");
+        TestConsole {
+            console,
+            _guard: guard,
+        }
+    }
 
-#[test]
+    #[test]
     fn help_without_arguments_points_at_the_sections() {
         let console = fresh();
         crate::core::cvar::execute("help");
@@ -709,7 +740,10 @@ fn fresh() -> TestConsole {
         // console has rows, so printing it all means the player sees the tail and
         // concludes there is nothing there.
         for expected in ["help commands", "help cvars", "help <name>"] {
-            assert!(joined.contains(expected), "help did not mention {expected}:\n{joined}");
+            assert!(
+                joined.contains(expected),
+                "help did not mention {expected}:\n{joined}"
+            );
         }
         assert!(
             joined.contains("Commands ("),
@@ -734,10 +768,7 @@ fn fresh() -> TestConsole {
                     if help.is_empty() {
                         None
                     } else {
-                        Some(fit(
-                            &format!("  {name} - {}", one_line(help)),
-                            width,
-                        ))
+                        Some(fit(&format!("  {name} - {}", one_line(help)), width))
                     }
                 })
                 .collect()
@@ -746,7 +777,10 @@ fn fresh() -> TestConsole {
         crate::core::cvar::execute("help commands");
         let joined = console.text();
         for line in &expected {
-            assert!(joined.contains(line.as_str()), "help left out \"{line}\":\n{joined}");
+            assert!(
+                joined.contains(line.as_str()),
+                "help left out \"{line}\":\n{joined}"
+            );
         }
     }
 
@@ -808,7 +842,11 @@ fn fresh() -> TestConsole {
         let row = fit("имя переменной с длинным описанием", 10);
         assert!(row.chars().count() <= 10);
         // Whatever survived has to be valid text, not half a letter.
-        assert!(row.chars().take(row.chars().count() - 1).collect::<String>().is_char_boundary(0));
+        assert!(row
+            .chars()
+            .take(row.chars().count() - 1)
+            .collect::<String>()
+            .is_char_boundary(0));
         assert!(row.ends_with('>'));
     }
 
@@ -824,7 +862,11 @@ fn fresh() -> TestConsole {
     fn help_for_a_known_command_shows_its_description() {
         let console = fresh();
         crate::core::cvar::execute("help echo");
-        assert!(console.text().contains("Prints"), "got:\n{}", console.text());
+        assert!(
+            console.text().contains("Prints"),
+            "got:\n{}",
+            console.text()
+        );
     }
 
     #[test]
@@ -838,7 +880,11 @@ fn fresh() -> TestConsole {
     fn find_reports_partial_matches() {
         let console = fresh();
         crate::core::cvar::execute("find sens");
-        assert!(console.text().contains("sensitivity"), "got:\n{}", console.text());
+        assert!(
+            console.text().contains("sensitivity"),
+            "got:\n{}",
+            console.text()
+        );
     }
 
     #[test]
@@ -903,7 +949,7 @@ fn fresh() -> TestConsole {
         assert!((crate::core::cvar::cvar_f32("fov") - 90.0).abs() < 1e-4);
     }
 
-#[test]
+    #[test]
     fn reset_of_an_unknown_name_is_an_error() {
         let console = fresh();
         crate::core::cvar::execute("reset no_such_cvar");
@@ -1018,7 +1064,10 @@ fn fresh() -> TestConsole {
         assert!(crate::core::cvar::set_cvar("sensitivity", "0"));
         assert!(crate::core::cvar::set_cvar("sv_gravity", "-5"));
         let s = settings();
-        assert!(s.sensitivity > 0.0, "zero sensitivity would freeze the mouse");
+        assert!(
+            s.sensitivity > 0.0,
+            "zero sensitivity would freeze the mouse"
+        );
         assert!(s.gravity > 0.0, "gravity must pull down, never up");
     }
 
@@ -1026,7 +1075,11 @@ fn fresh() -> TestConsole {
     fn version_reports_the_engine_name() {
         let console = fresh();
         crate::core::cvar::execute("version");
-        assert!(console.text().contains("Real Engine"), "got:\n{}", console.text());
+        assert!(
+            console.text().contains("Real Engine"),
+            "got:\n{}",
+            console.text()
+        );
     }
 
     #[test]
@@ -1035,10 +1088,16 @@ fn fresh() -> TestConsole {
         assert!(run_line("echo hello"));
         let joined = console.text();
         assert!(joined.contains("] echo hello"), "got:\n{joined}");
-        assert!(joined.contains("hello"), "the command output is missing:\n{joined}");
+        assert!(
+            joined.contains("hello"),
+            "the command output is missing:\n{joined}"
+        );
         assert!(!run_line("no_such_command_xyz"));
         let kinds: Vec<LineKind> = console.lock().lines().map(|l| l.kind).collect();
-        assert!(kinds.contains(&LineKind::Error), "an unknown command must show as an error");
+        assert!(
+            kinds.contains(&LineKind::Error),
+            "an unknown command must show as an error"
+        );
     }
 
     #[test]
@@ -1089,9 +1148,10 @@ fn fresh() -> TestConsole {
         run_line("dev");
         assert!(crate::core::launch::cheats_enabled());
         // A map load must take cheats away again.
-        crate::core::cvar::cvars().lock().unwrap().reset_cheat_cvars();
+        crate::core::cvar::cvars()
+            .lock()
+            .unwrap()
+            .reset_cheat_cvars();
         assert!(!crate::core::launch::cheats_enabled());
     }
 }
-
-

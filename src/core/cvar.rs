@@ -147,7 +147,7 @@ impl ConCommand {
         self.flags
     }
 
-pub fn dispatch(&self, system: &mut CvarSystem, args: &str) {
+    pub fn dispatch(&self, system: &mut CvarSystem, args: &str) {
         (self.callback)(system, args);
     }
 
@@ -253,7 +253,7 @@ impl CvarSystem {
         };
         let name = name.to_ascii_lowercase();
 
-// The callback gets `&mut self` so a command can change cvars. Holding a borrow
+        // The callback gets `&mut self` so a command can change cvars. Holding a borrow
         // into `self.commands` across that call is impossible, and removing the
         // entry would hide it from commands that list commands, such as `help`.
         // What is borrowed instead is the command itself, which is cloned out of
@@ -436,11 +436,7 @@ pub fn matching_names(prefix: &str) -> Vec<String> {
 /// Takes the global lock, so it must not be called from inside a command callback
 /// while a command is running.
 pub fn help_for(name: &str) -> Option<String> {
-    cvars()
-        .lock()
-        .unwrap()
-        .help_for(name)
-        .map(str::to_string)
+    cvars().lock().unwrap().help_for(name).map(str::to_string)
 }
 
 #[cfg(test)]

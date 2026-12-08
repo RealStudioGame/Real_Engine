@@ -104,11 +104,7 @@ pub fn truncate_bytes(text: &str, max: usize) -> &str {
 /// console line and a nametag, and a carriage return or a terminal escape
 /// sequence there is a way to forge output, not a way to spell a name.
 pub fn sanitize_name(name: &str) -> String {
-    let cleaned: String = name
-        .trim()
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .collect();
+    let cleaned: String = name.trim().chars().filter(|ch| !ch.is_control()).collect();
     truncate_bytes(&cleaned, MAX_NAME_BYTES).to_string()
 }
 
@@ -766,26 +762,27 @@ pub fn encode_snapshot_delta_into(out: &mut Vec<u8>, snapshot: &Snapshot, base: 
         writer.u32(state.tick);
         let flags = match base {
             None => FLAG_FULL,
-            Some(base) => base
-                .players
-                .iter()
-                .find(|b| b.slot == state.slot)
-                .map_or(FLAG_FULL, |b| {
-                    let mut flags = 0;
-                    if b.origin != state.origin {
-                        flags |= FLAG_ORIGIN;
-                    }
-                    if b.angles != state.angles {
-                        flags |= FLAG_ANGLES;
-                    }
-                    if b.buttons != state.buttons {
-                        flags |= FLAG_BUTTONS;
-                    }
-                    if b.velocity != state.velocity {
-                        flags |= FLAG_VELOCITY;
-                    }
-                    flags
-                }),
+            Some(base) => {
+                base.players
+                    .iter()
+                    .find(|b| b.slot == state.slot)
+                    .map_or(FLAG_FULL, |b| {
+                        let mut flags = 0;
+                        if b.origin != state.origin {
+                            flags |= FLAG_ORIGIN;
+                        }
+                        if b.angles != state.angles {
+                            flags |= FLAG_ANGLES;
+                        }
+                        if b.buttons != state.buttons {
+                            flags |= FLAG_BUTTONS;
+                        }
+                        if b.velocity != state.velocity {
+                            flags |= FLAG_VELOCITY;
+                        }
+                        flags
+                    })
+            }
         };
         writer.u8(flags);
         if flags & FLAG_ORIGIN != 0 {
@@ -943,7 +940,9 @@ pub fn snapshot_base_tick(bytes: &[u8]) -> Result<u32, ProtocolError> {
     if bytes.len() < 15 {
         return Err(ProtocolError::Truncated);
     }
-    Ok(u32::from_le_bytes([bytes[11], bytes[12], bytes[13], bytes[14]]))
+    Ok(u32::from_le_bytes([
+        bytes[11], bytes[12], bytes[13], bytes[14],
+    ]))
 }
 
 // ------------------------------------------------------------------- tests
@@ -1101,7 +1100,11 @@ mod tests {
     #[test]
     fn every_packet_fits_a_single_datagram() {
         let command = encode_command(PlayerId(0), &sample_cmd());
-        assert!(command.len() < MAX_PACKET, "command {} bytes", command.len());
+        assert!(
+            command.len() < MAX_PACKET,
+            "command {} bytes",
+            command.len()
+        );
         let mut full = sample_snapshot();
         full.players = (0..PlayerId::MAX_PLAYERS)
             .map(|i| player(i as u8))

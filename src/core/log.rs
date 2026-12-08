@@ -31,7 +31,12 @@ struct Sink {
 static SINK: OnceLock<Mutex<Sink>> = OnceLock::new();
 
 fn sink() -> &'static Mutex<Sink> {
-    SINK.get_or_init(|| Mutex::new(Sink { file: None, min_level: Level::Info }))
+    SINK.get_or_init(|| {
+        Mutex::new(Sink {
+            file: None,
+            min_level: Level::Info,
+        })
+    })
 }
 
 /// Mirror all output into `path`, appending if it exists.

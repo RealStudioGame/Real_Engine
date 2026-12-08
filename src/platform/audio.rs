@@ -1,4 +1,4 @@
-﻿//! Sound: samples generated here, played through `waveOut`.
+//! Sound: samples generated here, played through `waveOut`.
 //!
 //! Like the textures, every sound is generated rather than loaded, so the engine ships
 //! with no audio files and still has weather. Generating them also means the rain is
@@ -123,7 +123,8 @@ impl SoundLibrary {
             let sound = generate(SoundId::Rain, strength);
             self.insert(SoundId::Rain, sound);
         }
-        self.get(SoundId::Rain).expect("the rain bed is always present")
+        self.get(SoundId::Rain)
+            .expect("the rain bed is always present")
     }
 
     /// Loudness the bed is mixed at, from the rain amount.
@@ -460,7 +461,7 @@ impl SoundSystem {
             {
                 return;
             }
-wave_out_write(
+            wave_out_write(
                 self.device,
                 &mut queued.header,
                 std::mem::size_of::<WAVEHDR>() as u32,
@@ -601,7 +602,10 @@ mod tests {
         // Reproducible: a hiss that changed between launches could not be compared
         // against anything.
         assert_eq!(generate(SoundId::Rain, 1.0), generate(SoundId::Rain, 1.0));
-        assert_eq!(generate(SoundId::Thunder, 1.0), generate(SoundId::Thunder, 1.0));
+        assert_eq!(
+            generate(SoundId::Thunder, 1.0),
+            generate(SoundId::Thunder, 1.0)
+        );
     }
 
     #[test]
@@ -611,12 +615,7 @@ mod tests {
         assert!(!SoundId::Thunder.is_looping(), "thunder ends");
         assert!(!SoundId::Step.is_looping(), "a step ends");
         for id in SoundId::all() {
-            assert_eq!(
-                generate(id, 1.0).looping,
-                id.is_looping(),
-                "{}",
-                id.name()
-            );
+            assert_eq!(generate(id, 1.0).looping, id.is_looping(), "{}", id.name());
         }
     }
 
@@ -628,10 +627,7 @@ mod tests {
         let sound = generate(SoundId::Rain, 1.0);
         let n = sound.samples.len();
         let head: f32 = sound.samples[..n / 100].iter().sum::<f32>() / (n / 100) as f32;
-        let tail: f32 = sound.samples[n - n / 100..]
-            .iter()
-            .sum::<f32>()
-            / (n / 100) as f32;
+        let tail: f32 = sound.samples[n - n / 100..].iter().sum::<f32>() / (n / 100) as f32;
         assert!(
             (head - tail).abs() < head.abs().max(0.05) * 0.5,
             "the loop jumps: {head} then {tail}"
@@ -681,11 +677,8 @@ mod tests {
             let samples = &generate(id, 1.0).samples;
             // The difference between consecutive samples is a cheap stand-in for
             // high-frequency content: a smooth rumble changes little per sample.
-            let movement = samples
-                .windows(2)
-                .map(|w| (w[1] - w[0]).abs())
-                .sum::<f32>()
-                / samples.len() as f32;
+            let movement =
+                samples.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f32>() / samples.len() as f32;
             movement
         };
         assert!(
@@ -755,8 +748,3 @@ mod tests {
         }
     }
 }
-
-
-
-
-

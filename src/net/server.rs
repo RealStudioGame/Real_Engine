@@ -12,7 +12,7 @@ use crate::net::protocol::{
     decode_batch, decode_client_info, decode_connect, decode_disconnect, decode_ping,
     encode_connect_ok, encode_player_names, encode_pong, encode_server_info,
     encode_snapshot_delta_into, fnv1a_hash, sanitize_name, BatchCmd, CommandBatch, PlayerState,
-    ProtocolError, Snapshot, TICKRATE, MAX_PACKET,
+    ProtocolError, Snapshot, MAX_PACKET, TICKRATE,
 };
 use crate::physics::brush::Brush;
 use crate::physics::movement::{player_move, MoveConfig, MoveState};
@@ -93,7 +93,11 @@ impl GameServer {
         // The map is served over HTTP from the very same address and port the
         // UDP socket claimed: different transport, same location, which is
         // what a client dialing one address expects to find there.
-        let maps = MapServer::bind(socket.local_addr().map_err(|e| format!("naming {address}: {e}"))?)?;
+        let maps = MapServer::bind(
+            socket
+                .local_addr()
+                .map_err(|e| format!("naming {address}: {e}"))?,
+        )?;
         let mut world = CollisionWorld::new();
         world.set_brushes(brushes);
         Ok(GameServer {
@@ -130,7 +134,11 @@ impl GameServer {
         // number. Announcing it made a client download zero chunks forever,
         // because its own empty map never matched. Zero is the sentinel for
         // "there is no map to sync".
-        self.map_hash = if data.is_empty() { 0 } else { fnv1a_hash(&data) };
+        self.map_hash = if data.is_empty() {
+            0
+        } else {
+            fnv1a_hash(&data)
+        };
         self.map_data = Arc::new(data);
     }
 
@@ -299,7 +307,11 @@ impl GameServer {
 
     fn free_slot(&self) -> Result<PlayerId, String> {
         for slot in 0..PlayerId::MAX_PLAYERS {
-            if self.clients.iter().all(|client| client.id.0 as usize != slot) {
+            if self
+                .clients
+                .iter()
+                .all(|client| client.id.0 as usize != slot)
+            {
                 return Ok(PlayerId(slot as u8));
             }
         }
@@ -385,7 +397,8 @@ impl GameServer {
     /// One call a tick drains the accept queue; the transfers themselves run
     /// on their own threads and never block the sim.
     fn drain_maps(&self) {
-        self.maps.poll(Arc::clone(&self.map_name), Arc::clone(&self.map_data));
+        self.maps
+            .poll(Arc::clone(&self.map_name), Arc::clone(&self.map_data));
     }
 
     fn send_names_to(&self, to: SocketAddr) {
@@ -655,7 +668,10 @@ mod tests {
 
     fn floor() -> Vec<Brush> {
         vec![Brush::solid(
-            Aabb::new(Vec3::new(-512.0, -512.0, -64.0), Vec3::new(512.0, 512.0, 0.0)),
+            Aabb::new(
+                Vec3::new(-512.0, -512.0, -64.0),
+                Vec3::new(512.0, 512.0, 0.0),
+            ),
             0,
         )]
     }
@@ -817,8 +833,7 @@ mod tests {
         server.read_commands(&mut buffer).expect("read");
         assert_eq!(server.client_count(), 1);
 
-        server.clients[0].last_seen =
-            Instant::now() - CLIENT_TIMEOUT - Duration::from_secs(1);
+        server.clients[0].last_seen = Instant::now() - CLIENT_TIMEOUT - Duration::from_secs(1);
         server.simulate(1.0 / TICKRATE);
         assert_eq!(
             server.client_count(),
@@ -832,8 +847,7 @@ mod tests {
         let mut server = server();
         let socket = peer();
         handshake(&socket, &mut server);
-        server.clients[0].last_seen =
-            Instant::now() - CONNECT_HOLD - Duration::from_millis(1);
+        server.clients[0].last_seen = Instant::now() - CONNECT_HOLD - Duration::from_millis(1);
         server.simulate(1.0 / TICKRATE);
         assert_eq!(
             server.client_count(),
@@ -1024,8 +1038,7 @@ mod tests {
             .unwrap();
         let mut received = [0u8; MAX_PACKET];
         let (count, from) = socket.recv_from(&mut received).expect("a snapshot");
-        let snapshot =
-            crate::net::protocol::decode_snapshot(&received[..count]).expect("decode");
+        let snapshot = crate::net::protocol::decode_snapshot(&received[..count]).expect("decode");
         assert_eq!(snapshot.recipient(), PlayerId(0));
         assert_eq!(snapshot.players.len(), 1);
         assert_eq!(from.ip(), server.local_address().ip());
@@ -1085,8 +1098,7 @@ mod tests {
             "it says what it is relative to"
         );
 
-        let applied =
-            decode_snapshot_with_base(&received[..count], Some(&base)).expect("apply");
+        let applied = decode_snapshot_with_base(&received[..count], Some(&base)).expect("apply");
         assert_eq!(applied.ack, 2, "input sequence 2 was run");
         assert_eq!(
             applied.players[0].tick, applied.tick,
@@ -1303,10 +1315,7 @@ mod tests {
         server.set_map("test_hall".to_string(), b"hello".to_vec());
         let socket = peer();
         socket
-            .send_to(
-                &encode_connect(),
-                server.local_address(),
-            )
+            .send_to(&encode_connect(), server.local_address())
             .expect("hello");
         let mut buffer = [0u8; MAX_PACKET];
         server.read_commands(&mut buffer).expect("read");
@@ -1338,8 +1347,7 @@ mod tests {
             let mut buffer = [0u8; MAX_PACKET];
             server.read_commands(&mut buffer).expect("read");
             match fetch.poll().expect("poll") {
-                crate::net::http::Progress::Idle
-                | crate::net::http::Progress::Bytes(_) => continue,
+                crate::net::http::Progress::Idle | crate::net::http::Progress::Bytes(_) => continue,
                 crate::net::http::Progress::Complete(data) => {
                     assert_eq!(data, payload);
                     return;
@@ -1360,8 +1368,9 @@ mod tests {
             server.read_commands(&mut buffer).expect("read");
             match fetch.poll() {
                 Err(crate::net::http::HttpError::Status(404)) => return,
-                Ok(crate::net::http::Progress::Idle)
-                | Ok(crate::net::http::Progress::Bytes(_)) => continue,
+                Ok(crate::net::http::Progress::Idle) | Ok(crate::net::http::Progress::Bytes(_)) => {
+                    continue
+                }
                 _ => break,
             }
         }
@@ -1374,10 +1383,7 @@ mod tests {
         let socket = peer();
         handshake(&socket, &mut server);
         socket
-            .send_to(
-                &encode_client_info("Alice"),
-                server.local_address(),
-            )
+            .send_to(&encode_client_info("Alice"), server.local_address())
             .expect("info");
         let mut buffer = [0u8; MAX_PACKET];
         server.read_commands(&mut buffer).expect("read");
@@ -1388,8 +1394,7 @@ mod tests {
             .unwrap();
         let mut received = [0u8; MAX_PACKET];
         let (count, _) = socket.recv_from(&mut received).expect("names");
-        let names =
-            crate::net::protocol::decode_player_names(&received[..count]).expect("names");
+        let names = crate::net::protocol::decode_player_names(&received[..count]).expect("names");
         assert!(names.iter().any(|(_, name)| name == "Alice"));
     }
 
@@ -1400,13 +1405,13 @@ mod tests {
         handshake(&socket, &mut server);
         let old = server.clients[0].name.clone();
         socket
-            .send_to(
-                &encode_client_info("   "),
-                server.local_address(),
-            )
+            .send_to(&encode_client_info("   "), server.local_address())
             .expect("info");
         let mut buffer = [0u8; MAX_PACKET];
         server.read_commands(&mut buffer).expect("read");
-        assert_eq!(server.clients[0].name, old, "the name should not have moved");
+        assert_eq!(
+            server.clients[0].name, old,
+            "the name should not have moved"
+        );
     }
 }

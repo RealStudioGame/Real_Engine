@@ -18,8 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetWindowLongPtrW, GetWindowLongW, GetWindowRect, LoadCursorW, PeekMessageW,
     PostQuitMessage, RegisterClassW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, ShowWindow,
     TranslateMessage, CS_HREDRAW, CS_OWNDC, CS_VREDRAW, CW_USEDEFAULT, GWLP_USERDATA, GWL_STYLE,
-    HWND_TOP, IDC_ARROW, MSG, PM_REMOVE, SW_SHOWDEFAULT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOW_EX_STYLE, WM_ACTIVATEAPP,
+    HWND_TOP, IDC_ARROW, MSG, PM_REMOVE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWDEFAULT, WINDOW_EX_STYLE, WM_ACTIVATEAPP,
     WM_CHAR, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN,
     WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WNDCLASS_STYLES,
@@ -179,7 +179,11 @@ impl Window {
         // struct. `GWLP_USERDATA` is cleared in `Drop` before the box dies.
         // SAFETY: `hwnd` is fresh and the pointer stays valid while it is set.
         unsafe {
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, (&mut *state as *mut WindowState) as isize);
+            SetWindowLongPtrW(
+                hwnd,
+                GWLP_USERDATA,
+                (&mut *state as *mut WindowState) as isize,
+            );
         }
 
         // SAFETY: the window was just created on this thread.
@@ -240,11 +244,7 @@ impl Window {
                 // A popup window with no frame covers the monitor exactly; the
                 // style change has to be followed by `SWP_FRAMECHANGED` or the
                 // non-client area is not recalculated.
-                SetWindowLongW(
-                    self.hwnd,
-                    GWL_STYLE,
-                    (WS_POPUP.0 | WS_VISIBLE.0) as i32,
-                );
+                SetWindowLongW(self.hwnd, GWL_STYLE, (WS_POPUP.0 | WS_VISIBLE.0) as i32);
                 let _ = SetWindowPos(
                     self.hwnd,
                     Some(HWND_TOP),
@@ -368,7 +368,7 @@ impl Window {
         self.state.input.set_sensitivity(sensitivity);
     }
 
-/// Key and mouse state, for callers that are not currently pumping.
+    /// Key and mouse state, for callers that are not currently pumping.
     pub fn input(&self) -> &InputState {
         &self.state.input
     }
@@ -483,7 +483,7 @@ unsafe extern "system" fn window_procedure(
 
     match msg {
         WM_QUIT => events.quit = true,
-WM_CLOSE | WM_DESTROY => {
+        WM_CLOSE | WM_DESTROY => {
             events.quit = true;
             state.quit = true;
             // The cursor is released here because the window is about to vanish;
@@ -500,8 +500,8 @@ WM_CLOSE | WM_DESTROY => {
                 events.restored = true;
             }
         }
-WM_SETFOCUS => events.activated = true,
-WM_KILLFOCUS | WM_ACTIVATEAPP => {
+        WM_SETFOCUS => events.activated = true,
+        WM_KILLFOCUS | WM_ACTIVATEAPP => {
             if msg == WM_KILLFOCUS {
                 events.activated = false;
             }

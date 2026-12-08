@@ -102,7 +102,10 @@ impl fmt::Display for KvError {
                 write!(f, "line {line}: unterminated {what}")
             }
             KvError::UnexpectedEnd { line, expected } => {
-                write!(f, "line {line}: expected {expected}, found the end of the file")
+                write!(
+                    f,
+                    "line {line}: expected {expected}, found the end of the file"
+                )
             }
             KvError::MissingBlockName { line } => {
                 write!(f, "line {line}: a block has no name")
@@ -134,9 +137,10 @@ pub fn parse(text: &str) -> Result<Block, KvError> {
 pub fn parse_with_root(text: &str) -> Result<(String, Block), KvError> {
     let tokens = tokenize(text)?;
     let mut reader = Reader { tokens, next: 0 };
-    let root = reader
-        .next()
-        .ok_or(KvError::UnexpectedEnd { line: 1, expected: "a root block name" })?;
+    let root = reader.next().ok_or(KvError::UnexpectedEnd {
+        line: 1,
+        expected: "a root block name",
+    })?;
     let block = reader.block(&root)?;
     Ok((root.text, block))
 }
@@ -235,7 +239,10 @@ impl Reader {
                     expected: "a value before the closing brace",
                 });
             } else {
-                block.entries.push(Entry::Value { key, value: next.text });
+                block.entries.push(Entry::Value {
+                    key,
+                    value: next.text,
+                });
             }
         }
     }
@@ -342,7 +349,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>, KvError> {
                         }
                     }
                 }
-                tokens.push(Token { text: value, line: start });
+                tokens.push(Token {
+                    text: value,
+                    line: start,
+                });
             }
             _ => {
                 let start = line;
@@ -389,7 +399,10 @@ mod tests {
         .expect("parses");
         assert_eq!(block.get("game"), Some("Real Engine"));
         assert_eq!(
-            block.block("FileSystem").and_then(|fs| fs.block("SearchPaths")).and_then(|sp| sp.get("Game")),
+            block
+                .block("FileSystem")
+                .and_then(|fs| fs.block("SearchPaths"))
+                .and_then(|sp| sp.get("Game")),
             Some("|gameinfo_path|.")
         );
     }

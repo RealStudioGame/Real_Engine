@@ -123,6 +123,8 @@ pub struct MoveConfig {
     pub view_speed: f32,
     /// Extra upward gravity while rising, Source's `sv_jump_impulse` feel.
     pub jump_gravity: f32,
+    /// Fly through geometry. Set by the host from the `noclip` command.
+    pub noclip: bool,
 }
 
 impl Default for MoveConfig {
@@ -144,6 +146,7 @@ impl Default for MoveConfig {
             duck_time: 0.4,
             view_speed: 0.022,
             jump_gravity: 1.0,
+            noclip: false,
         }
     }
 }
@@ -156,7 +159,11 @@ impl MoveConfig {
         let cheat = cvar_bool("sv_cheats");
         Self {
             gravity: cvar_f32("sv_gravity"),
-            max_speed: if cheat { cvar_f32("sv_maxspeed") } else { d.max_speed },
+            max_speed: if cheat {
+                cvar_f32("sv_maxspeed")
+            } else {
+                d.max_speed
+            },
             accelerate: cvar_f32("sv_accelerate"),
             air_accelerate: cvar_f32("sv_airaccelerate"),
             air_wishspeed_cap: cvar_f32("sv_air_wishspeedcap"),
@@ -170,7 +177,12 @@ impl MoveConfig {
             water_friction: cvar_f32("sv_waterfriction"),
             duck_time: cvar_f32("sv_ducktime"),
             view_speed: cvar_f32("cl_viewspeed"),
-            jump_gravity: if cvar_bool("cl_legacy_jump") { 1.0 } else { d.jump_gravity },
+            jump_gravity: if cvar_bool("cl_legacy_jump") {
+                1.0
+            } else {
+                d.jump_gravity
+            },
+            noclip: false,
         }
     }
 }
@@ -255,6 +267,10 @@ pub fn player_move(
         return result;
     }
 
+    if cfg.noclip {
+        return noclip_move(state, cmd, dt, cfg, result);
+    }
+
     let was_on_ground = state.on_ground;
     let start_speed = state.speed();
 
@@ -264,7 +280,12 @@ pub fn player_move(
     // Source `StartGravity` runs before the move so the whole tick resolves in a
     // single slide pass; splitting it would move the player twice per tick.
     if !state.on_ground {
-        let g = cfg.gravity * if state.velocity.z > 0.0 { cfg.jump_gravity } else { 1.0 };
+        let g = cfg.gravity
+            * if state.velocity.z > 0.0 {
+                cfg.jump_gravity
+            } else {
+                1.0
+            };
         state.velocity.z -= g * dt;
     }
 
@@ -334,6 +355,48 @@ pub fn player_move(
     result
 }
 
+/// Free flight for the `noclip` command: no gravity, no friction, no collision.
+///
+/// Forward follows the full view direction, so looking up and pressing W climbs,
+/// which is the point here and the opposite of ground movement. Jump rises and
+/// duck descends.
+fn noclip_move(
+    state: &mut MoveState,
+    cmd: &UserCmd,
+    dt: f32,
+    cfg: &MoveConfig,
+    mut result: MoveResult,
+) -> MoveResult {
+    let angles = if cmd.viewangles.length_squared() > 0.0 {
+        cmd.viewangles
+    } else {
+        state.view_angles
+    }
+    .normalized();
+    let (yaw, pitch) = (angles.yaw.to_radians(), angles.pitch.to_radians());
+    let forward = Vec3::new(yaw.cos() * pitch.cos(), yaw.sin() * pitch.cos(), -pitch.sin());
+    let mut wish = forward * cmd.forwardmove + angles.flat_right() * cmd.sidemove;
+    wish.z += cmd.upmove;
+    if cmd.is_set(Buttons::IN_JUMP) {
+        wish.z += 1.0;
+    }
+    if cmd.is_set(Buttons::IN_DUCK) {
+        wish.z -= 1.0;
+    }
+    let length = wish.length();
+    state.velocity = if length > 1e-4 {
+        wish / length * (cfg.max_speed * 1.5 * length.min(1.0))
+    } else {
+        ZERO
+    };
+    state.origin = state.origin + state.velocity * dt;
+    state.on_ground = false;
+    state.ground_entity = None;
+    state.water_level = 0.0;
+    result.wall_fraction = 1.0;
+    result
+}
+
 /// Wish direction and wish speed, Source's `CMoveData` wish fields.
 ///
 /// `forwardmove`/`sidemove` arrive in the range [-1, 1]; Source scales them by
@@ -368,11 +431,7 @@ fn categorize_position(world: &CollisionWorld, state: &mut MoveState) {
     // Confirm the ground under the hull: a stale flag must not let the player
     // walk on air after a brush disappears.
     if state.on_ground {
-        let probe = world.trace_move(
-            state.origin,
-            Vec3::new(0.0, 0.0, -1.0),
-            state.hull,
-        );
+        let probe = world.trace_move(state.origin, Vec3::new(0.0, 0.0, -1.0), state.hull);
         if probe.hit() && probe.plane.normal.z >= 0.7 {
             state.ground_normal = probe.plane.normal;
             if !probe.startsolid {
@@ -390,14 +449,12 @@ fn categorize_position(world: &CollisionWorld, state: &mut MoveState) {
         state.water_level = 1.0;
     } else {
         let waist = feet + Vec3::new(0.0, 0.0, state.hull.height() * 0.6);
-        state.water_level = if world.point_contents(waist)
-            & crate::physics::trace::CONTENTS_WATER
-            != 0
-        {
-            0.5
-        } else {
-            0.0
-        };
+        state.water_level =
+            if world.point_contents(waist) & crate::physics::trace::CONTENTS_WATER != 0 {
+                0.5
+            } else {
+                0.0
+            };
     }
 }
 
@@ -420,7 +477,14 @@ pub fn friction(state: &mut MoveState, cfg: &MoveConfig, dt: f32) {
 }
 
 /// Source `Accelerate`.
-pub fn accelerate(vel: &mut Vec3, wishdir: Vec3, wishspeed: f32, maxspeed: f32, accel: f32, dt: f32) {
+pub fn accelerate(
+    vel: &mut Vec3,
+    wishdir: Vec3,
+    wishspeed: f32,
+    maxspeed: f32,
+    accel: f32,
+    dt: f32,
+) {
     let current = vel.dot(wishdir);
     let addspeed = wishspeed - current;
     if addspeed <= 0.0 {
@@ -434,7 +498,14 @@ pub fn accelerate(vel: &mut Vec3, wishdir: Vec3, wishspeed: f32, maxspeed: f32, 
 /// Source `AirMove`, including the wish-direction projection that lets Source
 /// players gain speed by strafing in the air.
 pub fn air_move(vel: &mut Vec3, wishdir: Vec3, wishspeed: f32, cfg: &MoveConfig, dt: f32) {
-    accelerate(vel, wishdir, wishspeed, cfg.max_speed, cfg.air_accelerate, dt);
+    accelerate(
+        vel,
+        wishdir,
+        wishspeed,
+        cfg.max_speed,
+        cfg.air_accelerate,
+        dt,
+    );
 
     if vel.dot(wishdir) <= cfg.max_speed {
         return;
@@ -450,20 +521,21 @@ pub fn air_move(vel: &mut Vec3, wishdir: Vec3, wishspeed: f32, cfg: &MoveConfig,
 
     let target = cfg.max_speed * cfg.air_wishspeed_cap;
     let mut rebuilt = *vel;
-    accelerate(&mut rebuilt, wishdir, target, cfg.max_speed, cfg.air_accelerate, dt);
+    accelerate(
+        &mut rebuilt,
+        wishdir,
+        target,
+        cfg.max_speed,
+        cfg.air_accelerate,
+        dt,
+    );
     rebuilt.z = vel.z;
     *vel = rebuilt;
 }
 
 /// Source `WaterMove`: damping, acceleration and buoyancy. The caller performs
 /// the single slide pass, exactly as `WalkMove` does.
-fn water_move(
-    state: &mut MoveState,
-    wishdir: Vec3,
-    wishspeed: f32,
-    cfg: &MoveConfig,
-    dt: f32,
-) {
+fn water_move(state: &mut MoveState, wishdir: Vec3, wishspeed: f32, cfg: &MoveConfig, dt: f32) {
     // Swimming: damp the current velocity, then accelerate towards the wish dir.
     let speed = state.speed();
     if speed > 0.0 {
@@ -564,12 +636,10 @@ fn slide_move(
             break;
         }
 
-        if t.plane.normal.z >= 0.7 && state.on_ground {
-            state.on_ground = false;
-            state.ground_entity = None;
-        }
-        if !state.on_ground && apply_gravity && t.plane.normal.z == 1.0 {
-            // Landing: Source records this and zeroes the vertical velocity.
+        if apply_gravity && t.plane.normal.z >= 0.7 {
+            // Source treats every plane at or above the walkable-slope limit as
+            // ground. Requiring exactly 1.0 made ramps behave like walls and
+            // dropping grounded state on a slope made the player slide/stick.
             state.on_ground = true;
             state.ground_normal = t.plane.normal;
             state.ground_entity = t.entity.map(|e| e.0 as u32);
@@ -594,7 +664,6 @@ fn slide_move(
         state.velocity.z = 0.0;
     }
 }
-
 
 /// Source `PM_FindSafePosition`: escape a fully solid hull along one axis.
 fn push_out_of_solid(world: &CollisionWorld, state: &MoveState) -> Vec3 {
@@ -746,7 +815,13 @@ fn apply_duck(world: &CollisionWorld, state: &mut MoveState, cmd: &UserCmd) {
 }
 
 /// Look-angle integration, Source's `Cmd_SetViewAngles` plus mouse deltas.
-pub fn apply_look_delta(angles: &mut crate::math::QAngle, dyaw: f32, dpitch: f32, cfg: &MoveConfig, sensitivity: f32) {
+pub fn apply_look_delta(
+    angles: &mut crate::math::QAngle,
+    dyaw: f32,
+    dpitch: f32,
+    cfg: &MoveConfig,
+    sensitivity: f32,
+) {
     let n = angles.normalized();
     angles.yaw = n.yaw + dyaw * cfg.view_speed * sensitivity;
     angles.pitch = (n.pitch + dpitch * cfg.view_speed * sensitivity).clamp(-89.0, 89.0);
@@ -769,7 +844,10 @@ mod tests {
 
     fn floor() -> CollisionWorld {
         world_with(vec![Brush::solid(
-            Aabb::new(Vec3::new(-4096.0, -4096.0, -64.0), Vec3::new(4096.0, 4096.0, 0.0)),
+            Aabb::new(
+                Vec3::new(-4096.0, -4096.0, -64.0),
+                Vec3::new(4096.0, 4096.0, 0.0),
+            ),
             0,
         )])
     }
@@ -785,7 +863,13 @@ mod tests {
         UserCmd::new(Buttons(buttons), fwd, side, 0.0)
     }
 
-    fn run(steps: u32, mut s: MoveState, c: &UserCmd, w: &CollisionWorld, cfg: &MoveConfig) -> MoveState {
+    fn run(
+        steps: u32,
+        mut s: MoveState,
+        c: &UserCmd,
+        w: &CollisionWorld,
+        cfg: &MoveConfig,
+    ) -> MoveState {
         for _ in 0..steps {
             player_move(w, &mut s, c, DT, cfg);
         }
@@ -956,7 +1040,13 @@ mod tests {
     fn player_falls_lands_and_comes_to_rest() {
         let w = floor();
         let cfg = MoveConfig::default();
-        let s = run(400, MoveState::standing(Vec3::new(0.0, 0.0, 600.0)), &UserCmd::default(), &w, &cfg);
+        let s = run(
+            400,
+            MoveState::standing(Vec3::new(0.0, 0.0, 600.0)),
+            &UserCmd::default(),
+            &w,
+            &cfg,
+        );
         assert!(s.on_ground, "expected grounded, z={}", s.origin.z);
         assert!(s.velocity.length() < 1.0, "velocity {}", s.velocity);
         assert!(s.origin.z.abs() < 1.0, "z={}", s.origin.z);
@@ -967,8 +1057,18 @@ mod tests {
         let w = floor();
         let cfg = MoveConfig::default();
         for start_z in [5.0f32, 50.0, 500.0, 5000.0] {
-            let s = run(600, MoveState::standing(Vec3::new(0.0, 0.0, start_z)), &UserCmd::default(), &w, &cfg);
-            assert!(s.origin.z >= -0.01, "start {start_z} ended at {}", s.origin.z);
+            let s = run(
+                600,
+                MoveState::standing(Vec3::new(0.0, 0.0, start_z)),
+                &UserCmd::default(),
+                &w,
+                &cfg,
+            );
+            assert!(
+                s.origin.z >= -0.01,
+                "start {start_z} ended at {}",
+                s.origin.z
+            );
         }
     }
 
@@ -976,17 +1076,33 @@ mod tests {
     fn player_stops_at_a_wall() {
         let w = world_with(vec![
             Brush::solid(
-                Aabb::new(Vec3::new(-2048.0, -2048.0, -64.0), Vec3::new(2048.0, 2048.0, 0.0)),
+                Aabb::new(
+                    Vec3::new(-2048.0, -2048.0, -64.0),
+                    Vec3::new(2048.0, 2048.0, 0.0),
+                ),
                 0,
             ),
             Brush::solid(
-                Aabb::new(Vec3::new(512.0, -256.0, 0.0), Vec3::new(576.0, 256.0, 256.0)),
+                Aabb::new(
+                    Vec3::new(512.0, -256.0, 0.0),
+                    Vec3::new(576.0, 256.0, 256.0),
+                ),
                 1,
             ),
         ]);
         let cfg = MoveConfig::default();
-        let s = run(300, grounded(0.0, 0.0), &cmd(Buttons::IN_FORWARD, 1.0, 0.0), &w, &cfg);
-        assert!(s.origin.x < 512.0, "walked through the wall to {}", s.origin.x);
+        let s = run(
+            300,
+            grounded(0.0, 0.0),
+            &cmd(Buttons::IN_FORWARD, 1.0, 0.0),
+            &w,
+            &cfg,
+        );
+        assert!(
+            s.origin.x < 512.0,
+            "walked through the wall to {}",
+            s.origin.x
+        );
         assert!(s.origin.x > 490.0, "never reached the wall, {}", s.origin.x);
     }
 
@@ -994,38 +1110,70 @@ mod tests {
     fn player_slides_along_a_wall_when_strafing_into_it() {
         let w = world_with(vec![
             Brush::solid(
-                Aabb::new(Vec3::new(-4096.0, -4096.0, -64.0), Vec3::new(4096.0, 4096.0, 0.0)),
+                Aabb::new(
+                    Vec3::new(-4096.0, -4096.0, -64.0),
+                    Vec3::new(4096.0, 4096.0, 0.0),
+                ),
                 0,
             ),
             Brush::solid(
-                Aabb::new(Vec3::new(512.0, -4096.0, 0.0), Vec3::new(576.0, 4096.0, 256.0)),
+                Aabb::new(
+                    Vec3::new(512.0, -4096.0, 0.0),
+                    Vec3::new(576.0, 4096.0, 256.0),
+                ),
                 1,
             ),
         ]);
         let cfg = MoveConfig::default();
         // Forward into the wall with a side component. The run is short enough that
         // the player stays alongside the wall instead of sliding off its far end.
-        let s = run(40, grounded(0.0, 0.0), &cmd(Buttons::IN_FORWARD, 1.0, 0.4), &w, &cfg);
+        let s = run(
+            40,
+            grounded(0.0, 0.0),
+            &cmd(Buttons::IN_FORWARD, 1.0, 0.4),
+            &w,
+            &cfg,
+        );
         assert!(s.origin.x < 512.0, "penetrated wall at {}", s.origin.x);
-        assert!(s.origin.y < -50.0, "did not slide along the wall, y={}", s.origin.y);
+        assert!(
+            s.origin.y < -50.0,
+            "did not slide along the wall, y={}",
+            s.origin.y
+        );
     }
 
     #[test]
     fn player_climbs_an_18_unit_step() {
         let w = world_with(vec![
             Brush::solid(
-                Aabb::new(Vec3::new(-2048.0, -2048.0, -64.0), Vec3::new(2048.0, 2048.0, 0.0)),
+                Aabb::new(
+                    Vec3::new(-2048.0, -2048.0, -64.0),
+                    Vec3::new(2048.0, 2048.0, 0.0),
+                ),
                 0,
             ),
             Brush::solid(
-                Aabb::new(Vec3::new(128.0, -2048.0, 0.0), Vec3::new(2048.0, 2048.0, 18.0)),
+                Aabb::new(
+                    Vec3::new(128.0, -2048.0, 0.0),
+                    Vec3::new(2048.0, 2048.0, 18.0),
+                ),
                 1,
             ),
         ]);
         let cfg = MoveConfig::default();
         // Stop well short of the far edge of the step.
-        let s = run(120, grounded(0.0, 0.0), &cmd(Buttons::IN_FORWARD, 1.0, 0.0), &w, &cfg);
-        assert!(s.origin.x > 200.0, "did not climb the step, x={}", s.origin.x);
+        let s = run(
+            120,
+            grounded(0.0, 0.0),
+            &cmd(Buttons::IN_FORWARD, 1.0, 0.0),
+            &w,
+            &cfg,
+        );
+        assert!(
+            s.origin.x > 200.0,
+            "did not climb the step, x={}",
+            s.origin.x
+        );
         assert!(s.origin.z > 15.0, "height after step z={}", s.origin.z);
     }
 
@@ -1033,37 +1181,69 @@ mod tests {
     fn player_cannot_climb_a_taller_wall() {
         let w = world_with(vec![
             Brush::solid(
-                Aabb::new(Vec3::new(-2048.0, -2048.0, -64.0), Vec3::new(2048.0, 2048.0, 0.0)),
+                Aabb::new(
+                    Vec3::new(-2048.0, -2048.0, -64.0),
+                    Vec3::new(2048.0, 2048.0, 0.0),
+                ),
                 0,
             ),
             Brush::solid(
-                Aabb::new(Vec3::new(128.0, -2048.0, 0.0), Vec3::new(2048.0, 2048.0, 64.0)),
+                Aabb::new(
+                    Vec3::new(128.0, -2048.0, 0.0),
+                    Vec3::new(2048.0, 2048.0, 64.0),
+                ),
                 1,
             ),
         ]);
         let cfg = MoveConfig::default();
-        let s = run(400, grounded(0.0, 0.0), &cmd(Buttons::IN_FORWARD, 1.0, 0.0), &w, &cfg);
-        assert!(s.origin.x < 128.0, "climbed a 64 unit ledge to {}", s.origin.x);
+        let s = run(
+            400,
+            grounded(0.0, 0.0),
+            &cmd(Buttons::IN_FORWARD, 1.0, 0.0),
+            &w,
+            &cfg,
+        );
+        assert!(
+            s.origin.x < 128.0,
+            "climbed a 64 unit ledge to {}",
+            s.origin.x
+        );
     }
 
     #[test]
     fn ceiling_stops_upward_motion() {
         let w = world_with(vec![
             Brush::solid(
-                Aabb::new(Vec3::new(-2048.0, -2048.0, -64.0), Vec3::new(2048.0, 2048.0, 0.0)),
+                Aabb::new(
+                    Vec3::new(-2048.0, -2048.0, -64.0),
+                    Vec3::new(2048.0, 2048.0, 0.0),
+                ),
                 0,
             ),
             // Low enough that a full jump runs into it, high enough that the
             // standing hull fits underneath.
             Brush::solid(
-                Aabb::new(Vec3::new(-2048.0, -2048.0, 80.0), Vec3::new(2048.0, 2048.0, 144.0)),
+                Aabb::new(
+                    Vec3::new(-2048.0, -2048.0, 80.0),
+                    Vec3::new(2048.0, 2048.0, 144.0),
+                ),
                 1,
             ),
         ]);
         let cfg = MoveConfig::default();
-        let s = run(120, grounded(0.0, 0.0), &cmd(Buttons::IN_JUMP, 0.0, 0.0), &w, &cfg);
+        let s = run(
+            120,
+            grounded(0.0, 0.0),
+            &cmd(Buttons::IN_JUMP, 0.0, 0.0),
+            &w,
+            &cfg,
+        );
         // Hull top is origin + 72, so contact with an 80 unit ceiling is z = 8.
-        assert!(s.origin.z < 20.0, "passed through the ceiling to {}", s.origin.z);
+        assert!(
+            s.origin.z < 20.0,
+            "passed through the ceiling to {}",
+            s.origin.z
+        );
     }
 
     #[test]
@@ -1081,12 +1261,18 @@ mod tests {
     fn standing_up_under_a_low_ceiling_is_refused() {
         let w = world_with(vec![
             Brush::solid(
-                Aabb::new(Vec3::new(-2048.0, -2048.0, -64.0), Vec3::new(2048.0, 2048.0, 0.0)),
+                Aabb::new(
+                    Vec3::new(-2048.0, -2048.0, -64.0),
+                    Vec3::new(2048.0, 2048.0, 0.0),
+                ),
                 0,
             ),
             // 48 units of headroom: not enough for the 72 unit standing hull.
             Brush::solid(
-                Aabb::new(Vec3::new(-2048.0, -2048.0, 48.0), Vec3::new(2048.0, 2048.0, 96.0)),
+                Aabb::new(
+                    Vec3::new(-2048.0, -2048.0, 48.0),
+                    Vec3::new(2048.0, 2048.0, 96.0),
+                ),
                 1,
             ),
         ]);
@@ -1109,9 +1295,32 @@ mod tests {
     }
 
     #[test]
+    fn noclip_flies_through_a_wall_without_falling() {
+        let w = floor();
+        let cfg = MoveConfig {
+            noclip: true,
+            ..MoveConfig::default()
+        };
+        let mut s = MoveState::standing(Vec3::new(0.0, 0.0, 500.0));
+        let mut cmd = UserCmd::default();
+        cmd.forwardmove = 1.0;
+        for _ in 0..66 {
+            player_move(&w, &mut s, &cmd, DT, &cfg);
+        }
+        assert!(s.origin.length() > 100.0, "noclip should have moved the player");
+        assert!((s.origin.z - 500.0).abs() < 1.0, "level view must not fall or climb");
+        let idle = UserCmd::default();
+        player_move(&w, &mut s, &idle, DT, &cfg);
+        assert_eq!(s.velocity, ZERO, "no input means no drift");
+    }
+
+    #[test]
     fn speed_is_clamped_to_max_velocity() {
         let w = floor();
-        let cfg = MoveConfig { max_velocity: 800.0, ..MoveConfig::default() };
+        let cfg = MoveConfig {
+            max_velocity: 800.0,
+            ..MoveConfig::default()
+        };
         let mut s = MoveState::standing(Vec3::new(0.0, 0.0, 5000.0));
         s.velocity = Vec3::new(0.0, 0.0, -3000.0);
         player_move(&w, &mut s, &UserCmd::default(), DT, &cfg);
@@ -1125,15 +1334,31 @@ mod tests {
             CONTENTS_SOLID,
         )]);
         let cfg = MoveConfig::default();
-        let s = run(120, MoveState::standing(Vec3::ZERO), &UserCmd::default(), &w, &cfg);
-        assert!(!w.point_solid(s.origin, s.hull), "still stuck at {:?}", s.origin);
+        let s = run(
+            120,
+            MoveState::standing(Vec3::ZERO),
+            &UserCmd::default(),
+            &w,
+            &cfg,
+        );
+        assert!(
+            !w.point_solid(s.origin, s.hull),
+            "still stuck at {:?}",
+            s.origin
+        );
     }
 
     #[test]
     fn acceleration_reaches_close_to_max_speed() {
         let w = floor();
         let cfg = MoveConfig::default();
-        let s = run(300, grounded(0.0, 0.0), &cmd(Buttons::IN_FORWARD, 1.0, 0.0), &w, &cfg);
+        let s = run(
+            300,
+            grounded(0.0, 0.0),
+            &cmd(Buttons::IN_FORWARD, 1.0, 0.0),
+            &w,
+            &cfg,
+        );
         let top = s.speed_2d();
         assert!(top > cfg.max_speed * 0.8, "top speed {top}");
     }
@@ -1145,7 +1370,11 @@ mod tests {
         let mut s = grounded(0.0, 0.0);
         s.velocity = Vec3::new(300.0, 0.0, 0.0);
         let s = run(60, s, &cmd(Buttons::IN_BACK, -1.0, 0.0), &w, &cfg);
-        assert!(s.velocity.x < 300.0, "still moving forward at {}", s.velocity.x);
+        assert!(
+            s.velocity.x < 300.0,
+            "still moving forward at {}",
+            s.velocity.x
+        );
     }
 
     #[test]
@@ -1164,7 +1393,11 @@ mod tests {
         let v = Vec3::new(100.0, 50.0, 0.0);
         // Normal points back towards the player (-X), so moving +X is into it.
         let clipped = clip_velocity(v, Vec3::new(-1.0, 0.0, 0.0), OVERBOUNCE);
-        assert!(clipped.x <= 1e-3, "still moving into the wall: {}", clipped.x);
+        assert!(
+            clipped.x <= 1e-3,
+            "still moving into the wall: {}",
+            clipped.x
+        );
         assert!((clipped.y - 50.0).abs() < 1e-3);
     }
 
@@ -1201,7 +1434,11 @@ mod tests {
             player_move(&w, &mut s, &c, DT, &cfg);
         }
         assert!(s.origin.z < 1.0, "climbed to z={}", s.origin.z);
-        assert!(s.origin.x < -100.0, "did not walk backwards, x={}", s.origin.x);
+        assert!(
+            s.origin.x < -100.0,
+            "did not walk backwards, x={}",
+            s.origin.x
+        );
     }
 
     #[test]
@@ -1233,7 +1470,11 @@ mod tests {
             peak < jump_peak * 1.5,
             "reached z={peak}, a plain jump peaks near {jump_peak}"
         );
-        assert!(s.origin.x < -50.0, "should still walk back, x={}", s.origin.x);
+        assert!(
+            s.origin.x < -50.0,
+            "should still walk back, x={}",
+            s.origin.x
+        );
     }
 
     #[test]
@@ -1259,9 +1500,25 @@ mod tests {
         // D, so the direction is pinned here rather than left to a comment.
         let w = floor();
         let cfg = MoveConfig::default();
-        let s = run(60, grounded(0.0, 0.0), &cmd(Buttons::IN_MOVERIGHT, 0.0, 1.0), &w, &cfg);
-        assert!(s.origin.y < -10.0, "D should strafe right, y={}", s.origin.y);
-        let s = run(60, grounded(0.0, 0.0), &cmd(Buttons::IN_MOVELEFT, 0.0, -1.0), &w, &cfg);
+        let s = run(
+            60,
+            grounded(0.0, 0.0),
+            &cmd(Buttons::IN_MOVERIGHT, 0.0, 1.0),
+            &w,
+            &cfg,
+        );
+        assert!(
+            s.origin.y < -10.0,
+            "D should strafe right, y={}",
+            s.origin.y
+        );
+        let s = run(
+            60,
+            grounded(0.0, 0.0),
+            &cmd(Buttons::IN_MOVELEFT, 0.0, -1.0),
+            &w,
+            &cfg,
+        );
         assert!(s.origin.y > 10.0, "A should strafe left, y={}", s.origin.y);
     }
 }

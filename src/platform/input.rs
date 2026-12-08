@@ -102,14 +102,14 @@ impl Key {
     /// window procedure drops uninteresting traffic.
     pub fn from_vk(vk: u16) -> Option<Key> {
         Some(match vk {
-            0x41 => Key::A,   // 'A'
-            0x44 => Key::D,   // 'D'
-            0x45 => Key::E,   // 'E'
-            0x46 => Key::F,   // 'F'
-            0x51 => Key::Q,   // 'Q'
-            0x52 => Key::R,   // 'R'
-            0x53 => Key::S,   // 'S'
-            0x57 => Key::W,   // 'W'
+            0x41 => Key::A, // 'A'
+            0x44 => Key::D, // 'D'
+            0x45 => Key::E, // 'E'
+            0x46 => Key::F, // 'F'
+            0x51 => Key::Q, // 'Q'
+            0x52 => Key::R, // 'R'
+            0x53 => Key::S, // 'S'
+            0x57 => Key::W, // 'W'
             0x09 => Key::Tab,
             0x1B => Key::Escape,
             0x20 => Key::Space,
@@ -225,20 +225,20 @@ impl InputState {
         self.view_angles = self.clamp_angles(angles);
     }
 
-/// Apply a raw mouse delta in pixels.
-///
-/// The signs here follow the engine's own basis rather than intuition, and getting
-/// them wrong turns the view the opposite way in both axes:
-///
-/// * `basis` puts **right at -Y** (Source's X-forward, Y-left convention), so
-///   increasing yaw turns *left*. Mouse right must therefore *decrease* yaw.
-/// * positive pitch looks **down**, because `forward.z = -sin(pitch)`. Mouse down
-///   must therefore *increase* pitch.
-///
-/// [`turn_matches_the_basis`] is the test that pins this down: it compares the
-/// movement against the angle's own right and up vectors instead of a magic
-/// number, which is how both axes were once inverted at the same time.
-pub fn add_mouse_delta(&mut self, dx: f32, dy: f32) {
+    /// Apply a raw mouse delta in pixels.
+    ///
+    /// The signs here follow the engine's own basis rather than intuition, and getting
+    /// them wrong turns the view the opposite way in both axes:
+    ///
+    /// * `basis` puts **right at -Y** (Source's X-forward, Y-left convention), so
+    ///   increasing yaw turns *left*. Mouse right must therefore *decrease* yaw.
+    /// * positive pitch looks **down**, because `forward.z = -sin(pitch)`. Mouse down
+    ///   must therefore *increase* pitch.
+    ///
+    /// [`turn_matches_the_basis`] is the test that pins this down: it compares the
+    /// movement against the angle's own right and up vectors instead of a magic
+    /// number, which is how both axes were once inverted at the same time.
+    pub fn add_mouse_delta(&mut self, dx: f32, dy: f32) {
         if !dx.is_finite() || !dy.is_finite() {
             return;
         }
@@ -396,8 +396,16 @@ mod tests {
 
     #[test]
     fn action_keys_map_to_buttons() {
-        let cmd = held(&[Key::Space, Key::ShiftLeft, Key::E, Key::R, Key::Mouse0, Key::Mouse1, Key::AltLeft])
-            .build_cmd(7);
+        let cmd = held(&[
+            Key::Space,
+            Key::ShiftLeft,
+            Key::E,
+            Key::R,
+            Key::Mouse0,
+            Key::Mouse1,
+            Key::AltLeft,
+        ])
+        .build_cmd(7);
         assert!(cmd.is_set(Buttons::IN_JUMP));
         assert!(cmd.is_set(Buttons::IN_DUCK));
         assert!(cmd.is_set(Buttons::IN_USE));
@@ -480,7 +488,11 @@ mod tests {
         // Both should have rotated the same way, so compare the direction each
         // turned rather than the magnitudes.
         let zero = QAngle::ZERO;
-        let mouse_dir = with_mouse.view_angles().forward().dot(zero.right()).signum();
+        let mouse_dir = with_mouse
+            .view_angles()
+            .forward()
+            .dot(zero.right())
+            .signum();
         let arrow_dir = arrow_angles.forward().dot(zero.right()).signum();
         assert_eq!(
             mouse_dir, arrow_dir,
@@ -494,7 +506,11 @@ mod tests {
         with_arrows.set_key(Key::ArrowLeft, true);
         let arrow_angles = with_arrows.keyboard_look(0.1);
         assert_eq!(
-            with_mouse.view_angles().forward().dot(zero.right()).signum(),
+            with_mouse
+                .view_angles()
+                .forward()
+                .dot(zero.right())
+                .signum(),
             arrow_angles.forward().dot(zero.right()).signum(),
             "mouse left and ArrowLeft disagreed"
         );
@@ -579,7 +595,11 @@ mod tests {
         assert!((-180.0..=180.0).contains(&yaw), "yaw={yaw}");
         // Spinning far past a full turn must not lose precision.
         s.add_mouse_delta(-100_000.0, 0.0);
-        assert!(s.view_angles().yaw.abs() < 1.0, "yaw={}", s.view_angles().yaw);
+        assert!(
+            s.view_angles().yaw.abs() < 1.0,
+            "yaw={}",
+            s.view_angles().yaw
+        );
     }
 
     #[test]
@@ -611,7 +631,11 @@ mod tests {
         s.set_view_angles(s.keyboard_look(1.0));
         assert!((s.view_angles().pitch - 30.0).abs() < 1e-3);
         s.set_view_angles(s.keyboard_look(1.0));
-        assert!((s.view_angles().pitch - 60.0).abs() < 1e-3, "{}", s.view_angles().pitch);
+        assert!(
+            (s.view_angles().pitch - 60.0).abs() < 1e-3,
+            "{}",
+            s.view_angles().pitch
+        );
         // The next step would pass MAX_PITCH, and the clamp still applies.
         s.set_view_angles(s.keyboard_look(1.0));
         assert_eq!(s.view_angles().pitch, MAX_PITCH);
@@ -623,12 +647,20 @@ mod tests {
         s.set_keyboard_look_speed(60.0);
         s.set_view_angles(s.keyboard_look(0.5));
         // Turning right is a negative yaw change in this basis.
-        assert!((s.view_angles().yaw + 30.0).abs() < 1e-3, "yaw={}", s.view_angles().yaw);
+        assert!(
+            (s.view_angles().yaw + 30.0).abs() < 1e-3,
+            "yaw={}",
+            s.view_angles().yaw
+        );
         // Turning the other way from there cancels out.
         s.set_key(Key::ArrowRight, false);
         s.set_key(Key::ArrowLeft, true);
         s.set_view_angles(s.keyboard_look(0.5));
-        assert!(s.view_angles().yaw.abs() < 1e-3, "yaw={}", s.view_angles().yaw);
+        assert!(
+            s.view_angles().yaw.abs() < 1e-3,
+            "yaw={}",
+            s.view_angles().yaw
+        );
     }
 
     #[test]
@@ -658,11 +690,19 @@ mod tests {
         // 100 pixels at 0.05 degrees per pixel is 5 degrees, and turning right
         // decreases yaw.
         s.add_mouse_delta(100.0, 0.0);
-        assert!((s.view_angles().yaw + 5.0).abs() < 1e-3, "{}", s.view_angles().yaw);
+        assert!(
+            (s.view_angles().yaw + 5.0).abs() < 1e-3,
+            "{}",
+            s.view_angles().yaw
+        );
 
         // Turning back the other way cancels out.
         s.add_mouse_delta(-200.0, 0.0);
-        assert!((s.view_angles().yaw - 5.0).abs() < 1e-3, "{}", s.view_angles().yaw);
+        assert!(
+            (s.view_angles().yaw - 5.0).abs() < 1e-3,
+            "{}",
+            s.view_angles().yaw
+        );
 
         // A downward report is a positive pitch, because down is positive here.
         s.add_mouse_delta(0.0, -100.0);
@@ -690,8 +730,14 @@ mod tests {
         let mut s = InputState::new();
         s.set_sensitivity(0.022);
         s.add_mouse_delta(1.0, 0.0);
-        assert!(s.view_angles().yaw < 0.0, "one pixel right turns right, so yaw falls");
-        assert!(s.view_angles().yaw > -0.05, "one pixel must not swing the view");
+        assert!(
+            s.view_angles().yaw < 0.0,
+            "one pixel right turns right, so yaw falls"
+        );
+        assert!(
+            s.view_angles().yaw > -0.05,
+            "one pixel must not swing the view"
+        );
     }
 
     #[test]

@@ -1,6 +1,4 @@
-use std::ops::{
-    Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign,
-};
+use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 /// 3-component float vector. Used for positions, velocities and normals.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -37,11 +35,7 @@ impl Vec3 {
     }
 
     pub const fn splat(v: f32) -> Self {
-        Self {
-            x: v,
-            y: v,
-            z: v,
-        }
+        Self { x: v, y: v, z: v }
     }
 
     pub const fn from(v: [f32; 3]) -> Self {

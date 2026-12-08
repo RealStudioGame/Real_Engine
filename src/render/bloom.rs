@@ -74,7 +74,10 @@ mod tests {
                 "weights must not rise outward: {TAP_WEIGHTS:?}"
             );
         }
-        assert!(TAP_WEIGHTS.iter().all(|w| *w > 0.0), "a zero-weight tap is dead code");
+        assert!(
+            TAP_WEIGHTS.iter().all(|w| *w > 0.0),
+            "a zero-weight tap is dead code"
+        );
         assert_eq!(TAP_WEIGHTS.len(), TAP_OFFSETS.len());
         // Offsets walk strictly outward, so a mix-up with the weights would
         // cross-apply the near taps' heavy weights to far pixels.
@@ -88,7 +91,10 @@ mod tests {
     fn the_threshold_leaves_headroom_for_lamps_only() {
         assert!(THRESHOLD > 0.4, "below this the whole scene blooms");
         assert!(THRESHOLD < 1.0, "above this nothing blooms");
-        assert!((0.0..=2.0).contains(&INTENSITY), "an additive pass must stay bounded");
+        assert!(
+            (0.0..=2.0).contains(&INTENSITY),
+            "an additive pass must stay bounded"
+        );
     }
 
     #[test]

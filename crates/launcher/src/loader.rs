@@ -1,4 +1,5 @@
-//! Loading `client.dll` and `server.dll` at runtime, the way Source does.
+//! Loading `client.dll`, `server.dll` and the two subsystem DLLs at runtime, the
+//! way Source does.
 //!
 //! The launcher owns the window and the frame loop; the two modules are loaded
 //! by name and reached through function pointers. Nothing here links against
@@ -227,6 +228,13 @@ pub unsafe fn resolve<T: Copy>(module: &Module, name: &str) -> Result<T, String>
 /// without a check: the two disagree about what those entry points are.
 pub const CLIENT_INTERFACE: u32 = 3;
 pub const SERVER_INTERFACE: u32 = 1;
+/// The physics subsystem is a separate DLL with its own interface version. It
+/// carries no gameplay contract of its own yet, so a major bump means its C ABI
+/// moved, not that the simulation changed.
+pub const PHYSICS_INTERFACE: u32 = 1;
+/// The render subsystem follows the same rule: major 1 is the first exported
+/// ABI, and a host compares only the major half.
+pub const RENDER_INTERFACE: u32 = 1;
 /// Engine major 1 is the first version whose entry points cross a DLL boundary at
 /// all. An engine that does not report this is a plain rlib build and cannot answer
 /// anything, which is a different thing from a version mismatch and is reported as
@@ -278,8 +286,8 @@ pub fn find_module(file: &str) -> Option<std::path::PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Look for `engine.dll`, `client.dll` and `server.dll` beside the executable,
-/// then in its `bin/` directory.
+/// Look for the engine, the two network modules and the two subsystem modules
+/// beside the executable, then in its `bin/` directory (and the active game's).
 ///
 /// Returns one line per module describing what happened. This is what the
 /// launcher prints at startup: a player who wanted multiplayer and did not get it
@@ -297,6 +305,8 @@ pub fn discover_modules() -> Vec<String> {
         ("engine.dll", "engine_interface_version", ENGINE_INTERFACE),
         ("client.dll", "client_interface_version", CLIENT_INTERFACE),
         ("server.dll", "server_interface_version", SERVER_INTERFACE),
+        ("physics.dll", "physics_interface_version", PHYSICS_INTERFACE),
+        ("render.dll", "render_interface_version", RENDER_INTERFACE),
     ]
     .into_iter()
     .map(|(file, symbol, expected_major)| {
@@ -333,6 +343,14 @@ fn describe(file: &str, path: &str, symbol: &str, expected_major: u32) -> String
         Err(error) if file == "engine.dll" => {
             format!("{file}: not loaded ({error}), the built-in engine is in use")
         }
+        // A subsystem DLL is optional: the engine still has its own collision
+        // solver and D3D11 renderer, so a missing one costs a diagnostic rather
+        // than the game. Saying which subsystem is unavailable is more useful
+        // than the multiplayer message the network modules get.
+        Err(error) if file == "physics.dll" || file == "render.dll" => {
+            let subsystem = file.trim_end_matches(".dll");
+            format!("{file}: not loaded ({error}), {subsystem} subsystem unavailable")
+        }
         Err(error) => format!("{file}: not loaded ({error}), multiplayer unavailable"),
     }
 }
@@ -344,10 +362,16 @@ mod tests {
 #[test]
     fn discovery_reports_a_line_for_each_module() {
         // Whatever this machine has installed, the launcher must be told about
-        // all three, or a missing one would be silent.
+        // every module, or a missing one would be silent.
         let report = discover_modules();
-        assert_eq!(report.len(), 3, "expected one line per module: {report:?}");
-        for module in ["engine.dll", "client.dll", "server.dll"] {
+        assert_eq!(report.len(), 5, "expected one line per module: {report:?}");
+        for module in [
+            "engine.dll",
+            "client.dll",
+            "server.dll",
+            "physics.dll",
+            "render.dll",
+        ] {
             assert!(
                 report.iter().any(|line| line.contains(module)),
                 "{module} was not reported: {report:?}"

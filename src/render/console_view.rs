@@ -61,7 +61,12 @@ pub fn panel_rect(view: &ConsoleView, screen: Rect) -> Rect {
         ConsoleAnchor::Bottom => screen.bottom() - height,
         ConsoleAnchor::Top => screen.y,
     };
-    Rect::new(screen.x + MARGIN, y, screen.width.saturating_sub(2 * MARGIN as u32), height as u32)
+    Rect::new(
+        screen.x + MARGIN,
+        y,
+        screen.width.saturating_sub(2 * MARGIN as u32),
+        height as u32,
+    )
 }
 
 impl ConsoleView {
@@ -190,7 +195,14 @@ impl ConsoleView {
     pub fn draw_hint(&self, batch: &mut TextBatch, screen: Rect, text: &str) {
         let width = font::text_width(text, TEXT_SCALE);
         let y = screen.bottom() - font::line_height(TEXT_SCALE) as i32 - MARGIN;
-        batch.push_text(text, screen.right() - width as i32 - MARGIN, y, TEXT_SCALE, palette::TEXT_DIM, screen);
+        batch.push_text(
+            text,
+            screen.right() - width as i32 - MARGIN,
+            y,
+            TEXT_SCALE,
+            palette::TEXT_DIM,
+            screen,
+        );
     }
 }
 
@@ -260,6 +272,35 @@ pub fn draw_fps(batch: &mut TextBatch, screen: Rect, fps: f32, extra: &str) {
         Color::rgb(0.75, 0.95, 0.75),
         screen,
     );
+}
+
+/// A status line in the top-left, `row` lines below the frame-rate line.
+///
+/// Two lines drawn with [`draw_fps`] land on the same pixels and print over each
+/// other; this puts the second and later ones on their own rows.
+pub fn draw_status_row(batch: &mut TextBatch, screen: Rect, row: i32, text: &str, color: Color) {
+    batch.push_text(
+        text,
+        screen.x + MARGIN,
+        screen.y + MARGIN + line_step() * row,
+        TEXT_SCALE,
+        color,
+        screen,
+    );
+}
+
+/// A line of larger HUD text in the bottom-left, `row` lines up from the bottom.
+pub fn draw_hud_line(
+    batch: &mut TextBatch,
+    screen: Rect,
+    row: i32,
+    scale: u32,
+    text: &str,
+    color: Color,
+) {
+    let step = font::line_height(scale) as i32 + LINE_SPACING as i32;
+    let y = screen.y + screen.height as i32 - MARGIN - step * (row + 1);
+    batch.push_text(text, screen.x + MARGIN, y, scale, color, screen);
 }
 
 /// A crosshair in the middle of the screen.
@@ -391,7 +432,10 @@ mod tests {
     fn the_caret_moves_right_as_the_cursor_advances() {
         let leftmost = caret_x(0);
         let further = caret_x(5);
-        assert!(further > leftmost, "caret {further} should follow {leftmost}");
+        assert!(
+            further > leftmost,
+            "caret {further} should follow {leftmost}"
+        );
     }
 
     /// Left edge of the caret block for a cursor position.
@@ -497,7 +541,10 @@ mod tests {
             "fps line starts at {min_x}, expected {MARGIN}"
         );
         let min_y = batch.vertices.iter().map(|v| v.y).fold(f32::MAX, f32::min);
-        assert!((min_y - MARGIN as f32).abs() <= 1.0, "fps line at y {min_y}");
+        assert!(
+            (min_y - MARGIN as f32).abs() <= 1.0,
+            "fps line at y {min_y}"
+        );
     }
 
     #[test]

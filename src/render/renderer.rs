@@ -5,40 +5,42 @@ use std::ffi::CString;
 use windows::core::{Interface, PCSTR};
 use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_9_3, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+    D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_9_3,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDeviceAndSwapChain, D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_DEPTH_STENCIL,
-    D3D11_BIND_INDEX_BUFFER, D3D11_BIND_VERTEX_BUFFER, D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA,
-    D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_SRC_ALPHA, D3D11_BUFFER_DESC, D3D11_RENDER_TARGET_BLEND_DESC,
-    D3D11_CLEAR_DEPTH, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_COMPARISON_ALWAYS,
-D3D11_COMPARISON_LESS_EQUAL, D3D11_COMPARISON_NEVER, D3D11_CPU_ACCESS_READ, D3D11_CPU_ACCESS_WRITE,
-    D3D11_CULL_NONE, D3D11_CREATE_DEVICE_FLAG, D3D11_DEPTH_STENCILOP_DESC,
-    D3D11_BIND_RENDER_TARGET, D3D11_TEXTURE_ADDRESS_CLAMP,
-    D3D11_DEPTH_STENCIL_DESC, D3D11_DEPTH_STENCIL_VIEW_DESC, D3D11_DEPTH_STENCIL_VIEW_DESC_0,
-    D3D11_DEPTH_WRITE_MASK_ALL, D3D11_DEPTH_WRITE_MASK_ZERO,
-    D3D11_DSV_DIMENSION_TEXTURE2D, D3D11_FILTER_ANISOTROPIC, D3D11_FILL_SOLID,
-    D3D11_INPUT_ELEMENT_DESC, D3D11_INPUT_PER_VERTEX_DATA, D3D11_MAPPED_SUBRESOURCE,
-    D3D11_MAP_READ, D3D11_MAP_WRITE_DISCARD, D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, D3D11_RASTERIZER_DESC, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION,
-    D3D11_RTV_DIMENSION_TEXTURE2D,
-    D3D11_STENCIL_OP_KEEP, D3D11_SUBRESOURCE_DATA, D3D11_TEX2D_DSV, D3D11_TEXTURE2D_DESC,
-D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_RENDER_TARGET_VIEW_DESC, D3D11_RENDER_TARGET_VIEW_DESC_0,
-    D3D11_SHADER_RESOURCE_VIEW_DESC, D3D11_SHADER_RESOURCE_VIEW_DESC_0,
-    D3D11_TEX2D_RTV, D3D11_TEX2D_SRV, D3D11_TEXTURE_ADDRESS_BORDER, D3D11_TEXTURE_ADDRESS_WRAP, D3D11_USAGE_DEFAULT,
-    D3D11_USAGE_DYNAMIC, D3D11_USAGE_IMMUTABLE, D3D11_USAGE_STAGING, D3D11_VIEWPORT, ID3D11BlendState, ID3D11Buffer,
-    ID3D11DepthStencilState, ID3D11DepthStencilView, ID3D11Device, ID3D11DeviceContext,
-    ID3D11InputLayout, ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView,
-    ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
+    D3D11CreateDeviceAndSwapChain, ID3D11BlendState, ID3D11Buffer, ID3D11DepthStencilState,
+    ID3D11DepthStencilView, ID3D11Device, ID3D11DeviceContext, ID3D11InputLayout,
+    ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView, ID3D11SamplerState,
+    ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader, D3D11_BIND_CONSTANT_BUFFER,
+    D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_INDEX_BUFFER, D3D11_BIND_RENDER_TARGET,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_VERTEX_BUFFER, D3D11_BLEND_DESC,
+    D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_SRC_ALPHA,
+    D3D11_BOX, D3D11_BUFFER_DESC, D3D11_CLEAR_DEPTH, D3D11_COLOR_WRITE_ENABLE_ALL,
+    D3D11_COMPARISON_ALWAYS, D3D11_COMPARISON_LESS_EQUAL, D3D11_COMPARISON_NEVER,
+    D3D11_CPU_ACCESS_READ, D3D11_CPU_ACCESS_WRITE, D3D11_CREATE_DEVICE_FLAG, D3D11_CULL_NONE,
+    D3D11_DEPTH_STENCILOP_DESC, D3D11_DEPTH_STENCIL_DESC, D3D11_DEPTH_STENCIL_VIEW_DESC,
+    D3D11_DEPTH_STENCIL_VIEW_DESC_0, D3D11_DEPTH_WRITE_MASK_ALL, D3D11_DEPTH_WRITE_MASK_ZERO,
+    D3D11_DSV_DIMENSION_TEXTURE2D, D3D11_FILL_SOLID, D3D11_FILTER_ANISOTROPIC,
+    D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, D3D11_INPUT_ELEMENT_DESC, D3D11_INPUT_PER_VERTEX_DATA,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_MAP_WRITE_DISCARD, D3D11_RASTERIZER_DESC,
+    D3D11_RENDER_TARGET_BLEND_DESC, D3D11_RENDER_TARGET_VIEW_DESC, D3D11_RENDER_TARGET_VIEW_DESC_0,
+    D3D11_RTV_DIMENSION_TEXTURE2D, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION,
+    D3D11_SHADER_RESOURCE_VIEW_DESC, D3D11_SHADER_RESOURCE_VIEW_DESC_0, D3D11_STENCIL_OP_KEEP,
+    D3D11_SUBRESOURCE_DATA, D3D11_TEX2D_DSV, D3D11_TEX2D_RTV, D3D11_TEX2D_SRV,
+    D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_BORDER, D3D11_TEXTURE_ADDRESS_CLAMP,
+    D3D11_TEXTURE_ADDRESS_WRAP, D3D11_USAGE_DEFAULT, D3D11_USAGE_DYNAMIC, D3D11_USAGE_IMMUTABLE,
+    D3D11_USAGE_STAGING, D3D11_VIEWPORT,
 };
 use windows::Win32::Graphics::Dxgi::{
     Common::{
-        DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R8G8B8A8_UNORM,
-        DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_UNKNOWN, DXGI_MODE_DESC, DXGI_MODE_SCALING_UNSPECIFIED,
-        DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
+        DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_TYPELESS,
+        DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_MODE_DESC,
+        DXGI_MODE_SCALING_UNSPECIFIED, DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED, DXGI_RATIONAL,
+        DXGI_SAMPLE_DESC,
     },
     IDXGIFactory, IDXGISwapChain, IDXGISwapChain1, DXGI_MWA_NO_WINDOW_CHANGES,
-    DXGI_PRESENT_DO_NOT_WAIT, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_CHAIN_FLAG,
-    DXGI_SWAP_EFFECT_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    DXGI_PRESENT_DO_NOT_WAIT, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_DISCARD,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 
 use crate::math::{Mat4, Vec3};
@@ -46,13 +48,13 @@ use crate::render::bloom;
 use crate::render::geometry::{Camera, Mesh, Vertex};
 use crate::render::light::{Light, LightSet};
 use crate::render::lightgrid::{self, LightGridPack};
-use crate::render::shadow;
 use crate::render::shader::{
-    compile_shader, with_defines, InputElement, ShaderTarget, GLOBALS_SIZE, HUD_INPUT_ELEMENTS,
-    HUD_MATRIX_SIZE, HUD_PIXEL_SHADER, HUD_VERTEX_SHADER, INPUT_ELEMENTS, PIXEL_SHADER,
-    SHADOW_VERTEX_SHADER, VERTEX_SHADER, BLOOM_BLUR_SHADER, BLOOM_BRIGHT_SHADER,
-    BLOOM_COMPOSITE_SHADER, BLOOM_VERTEX_SHADER, FXAA_PIXEL_SHADER,
+    compile_shader, with_defines, InputElement, ShaderTarget, BLOOM_BLUR_SHADER,
+    BLOOM_BRIGHT_SHADER, BLOOM_COMPOSITE_SHADER, BLOOM_VERTEX_SHADER, FXAA_PIXEL_SHADER,
+    GLOBALS_SIZE, HUD_INPUT_ELEMENTS, HUD_MATRIX_SIZE, HUD_PIXEL_SHADER, HUD_VERTEX_SHADER,
+    INPUT_ELEMENTS, PIXEL_SHADER, SHADOW_VERTEX_SHADER, VERTEX_SHADER,
 };
+use crate::render::shadow;
 
 /// The sky, as a linear colour before exposure and the tone curve.
 ///
@@ -70,11 +72,7 @@ const SKY_OVERCAST_LINEAR: [f32; 3] = [0.15, 0.17, 0.20];
 ///
 /// Exposure then the same Reinhard-and-gamma the pixel shader applies, so the sky and the
 /// world are read at the same brightness and a level's horizon can match its fog.
-pub fn sky_colour(
-    exposure: f32,
-    rain: f32,
-    sun: crate::physics::map::SunSettings,
-) -> [f32; 4] {
+pub fn sky_colour(exposure: f32, rain: f32, sun: crate::physics::map::SunSettings) -> [f32; 4] {
     let rain = rain.clamp(0.0, 1.0);
     let exposure = exposure.max(0.01);
     let mut out = [0.0f32; 4];
@@ -271,24 +269,9 @@ impl SunGlobals {
                 sun.color.z,
                 sun.intensity * crate::render::shader::sun::INTENSITY,
             ],
-            ambient_sky: [
-                sun.ambient.x,
-                sun.ambient.y,
-                sun.ambient.z,
-                strength * 1.15,
-            ],
-            ambient_ground: [
-                sun.ambient.x,
-                sun.ambient.y,
-                sun.ambient.z,
-                strength * 0.55,
-            ],
-            ambient_horizon: [
-                sun.ambient.x,
-                sun.ambient.y,
-                sun.ambient.z,
-                strength * 0.85,
-            ],
+            ambient_sky: [sun.ambient.x, sun.ambient.y, sun.ambient.z, strength * 1.15],
+            ambient_ground: [sun.ambient.x, sun.ambient.y, sun.ambient.z, strength * 0.55],
+            ambient_horizon: [sun.ambient.x, sun.ambient.y, sun.ambient.z, strength * 0.85],
         }
     }
 }
@@ -337,8 +320,7 @@ impl Globals {
         // is normalised here rather than trusted. It is the direction the light *travels*,
         // so an overhead sun arrives with a negative Z.
         let direction = weather.sun.direction.to_array();
-        let length =
-            (direction[0].powi(2) + direction[1].powi(2) + direction[2].powi(2)).sqrt();
+        let length = (direction[0].powi(2) + direction[1].powi(2) + direction[2].powi(2)).sqrt();
         self.sun_direction = if length > 1e-5 {
             [
                 direction[0] / length,
@@ -409,7 +391,10 @@ impl RenderDevice {
                 ScanlineOrdering: DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED,
                 Scaling: DXGI_MODE_SCALING_UNSPECIFIED,
             },
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
             BufferCount: 1,
             OutputWindow: hwnd,
@@ -548,7 +533,10 @@ impl RenderDevice {
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_D32_FLOAT,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: mask(D3D11_BIND_DEPTH_STENCIL.0),
             CPUAccessFlags: 0,
@@ -574,7 +562,7 @@ impl RenderDevice {
                 .CreateDepthStencilView(&depth, Some(&dsv_desc), Some(&mut depth_view))?;
         }
 
-self.depth = Some(depth);
+        self.depth = Some(depth);
         self.depth_view = depth_view;
         // Kept so a frame can be copied out of it: a rendering bug is invisible in a
         // test that cannot look at a pixel, and the only way to know a frame is too dark
@@ -606,14 +594,20 @@ self.depth = Some(depth);
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_STAGING,
             BindFlags: 0,
             CPUAccessFlags: mask(D3D11_CPU_ACCESS_READ.0),
             MiscFlags: 0,
         };
         let mut staging: Option<ID3D11Texture2D> = None;
-        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut staging))? };
+        unsafe {
+            self.device
+                .CreateTexture2D(&desc, None, Some(&mut staging))?
+        };
         let staging = staging.expect("staging texture");
 
         // SAFETY: both textures are the same size and format, which is the documented
@@ -647,10 +641,14 @@ self.depth = Some(depth);
             pixels
         };
 
-        Ok(FrameImage { width, height, pixels })
+        Ok(FrameImage {
+            width,
+            height,
+            pixels,
+        })
     }
 
-/// Present one frame, returning false when the frame should be dropped.
+    /// Present one frame, returning false when the frame should be dropped.
     ///
     /// `max_fps` of zero or less means no limit. Otherwise this refuses to run ahead
     /// of the budget: without a wait of some kind the loop presents as fast as the
@@ -775,7 +773,10 @@ impl InputElementSet {
                 InstanceDataStepRate: 0,
             })
             .collect();
-        InputElementSet { _names: names, descriptors }
+        InputElementSet {
+            _names: names,
+            descriptors,
+        }
     }
 
     fn descriptors(&self) -> &[D3D11_INPUT_ELEMENT_DESC] {
@@ -844,7 +845,7 @@ pub struct Renderer {
     vertex_shader: Option<ID3D11VertexShader>,
     pixel_shader: Option<ID3D11PixelShader>,
     input_layout: Option<ID3D11InputLayout>,
-depth_state: Option<ID3D11DepthStencilState>,
+    depth_state: Option<ID3D11DepthStencilState>,
     raster_state: Option<ID3D11RasterizerState>,
     sampler: Option<ID3D11SamplerState>,
     /// One texture array per map: albedo, normal, ORM. A `ShaderResource`, which is
@@ -1049,7 +1050,12 @@ impl Renderer {
         // The shadow pass needs its own tiny vertex shader, compiled with the
         // same defines so a shared constant cannot drift between the two lists.
         let shadow_vs = with_defines(|defines| {
-            compile_shader(SHADOW_VERTEX_SHADER, ShaderTarget::Vertex, "shadow.vert", defines)
+            compile_shader(
+                SHADOW_VERTEX_SHADER,
+                ShaderTarget::Vertex,
+                "shadow.vert",
+                defines,
+            )
         });
         let shadow_vs = shadow_vs.map_err(|e| e.to_string())?;
 
@@ -1057,14 +1063,24 @@ impl Renderer {
         // define list, one point of failure, all four binaries into one call.
         let (bloom_vs, bright_ps, blur_ps, composite_ps) = with_defines(|defines| {
             (
-                compile_shader(BLOOM_VERTEX_SHADER, ShaderTarget::Vertex, "bloom.vert", defines),
+                compile_shader(
+                    BLOOM_VERTEX_SHADER,
+                    ShaderTarget::Vertex,
+                    "bloom.vert",
+                    defines,
+                ),
                 compile_shader(
                     BLOOM_BRIGHT_SHADER,
                     ShaderTarget::Pixel,
                     "bloom_bright.pixel",
                     defines,
                 ),
-                compile_shader(BLOOM_BLUR_SHADER, ShaderTarget::Pixel, "bloom_blur.pixel", defines),
+                compile_shader(
+                    BLOOM_BLUR_SHADER,
+                    ShaderTarget::Pixel,
+                    "bloom_blur.pixel",
+                    defines,
+                ),
                 compile_shader(
                     BLOOM_COMPOSITE_SHADER,
                     ShaderTarget::Pixel,
@@ -1082,7 +1098,12 @@ impl Renderer {
         // bloom chain - its thresholds mirror `crate::render::fxaa` and must
         // not drift from that copy any more than the blur does.
         let fxaa_ps = with_defines(|defines| {
-            compile_shader(FXAA_PIXEL_SHADER, ShaderTarget::Pixel, "fxaa.pixel", defines)
+            compile_shader(
+                FXAA_PIXEL_SHADER,
+                ShaderTarget::Pixel,
+                "fxaa.pixel",
+                defines,
+            )
         });
         let fxaa_ps = fxaa_ps.map_err(|e| e.to_string())?;
 
@@ -1112,7 +1133,10 @@ impl Renderer {
             shadow_vertex_shader: None,
             shadow_sampler: None,
             shadow_buffer: None,
-            shadow_globals: ShadowGlobals { matrix: Mat4::IDENTITY.0, params: [0.0; 4] },
+            shadow_globals: ShadowGlobals {
+                matrix: Mat4::IDENTITY.0,
+                params: [0.0; 4],
+            },
             shadow_viewport: D3D11_VIEWPORT {
                 TopLeftX: 0.0,
                 TopLeftY: 0.0,
@@ -1128,7 +1152,7 @@ impl Renderer {
             vertex_shader: None,
             pixel_shader: None,
             input_layout: None,
-depth_state: None,
+            depth_state: None,
             raster_state: None,
             sampler: None,
             material_textures: None,
@@ -1150,7 +1174,7 @@ depth_state: None,
             .create_pipeline(&vs, &ps, elements)
             .map_err(|e| e.to_string())?;
 
-renderer
+        renderer
             .create_globals_buffer()
             .map_err(|e| e.to_string())?;
         renderer
@@ -1232,7 +1256,10 @@ renderer
                     MipLevels: mip_count,
                     ArraySize: crate::render::texture::MATERIAL_COUNT as u32,
                     Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
                     Usage: D3D11_USAGE_DEFAULT,
                     BindFlags: mask(D3D11_BIND_SHADER_RESOURCE.0),
                     CPUAccessFlags: 0,
@@ -1301,10 +1328,22 @@ renderer
 
     /// Compile the overlay shaders and their fixed-function state.
     fn create_hud_pipeline(&mut self) -> windows::core::Result<()> {
-        let vs = compile_shader(HUD_VERTEX_SHADER, ShaderTarget::Vertex, "hud.vert", &[])
-            .map_err(|e| windows::core::Error::new(windows::core::HRESULT(0x80004005u32 as i32), e.to_string()))?;
-        let ps = compile_shader(HUD_PIXEL_SHADER, ShaderTarget::Pixel, "hud.pixel", &[])
-            .map_err(|e| windows::core::Error::new(windows::core::HRESULT(0x80004005u32 as i32), e.to_string()))?;
+        let vs = compile_shader(HUD_VERTEX_SHADER, ShaderTarget::Vertex, "hud.vert", &[]).map_err(
+            |e| {
+                windows::core::Error::new(
+                    windows::core::HRESULT(0x80004005u32 as i32),
+                    e.to_string(),
+                )
+            },
+        )?;
+        let ps = compile_shader(HUD_PIXEL_SHADER, ShaderTarget::Pixel, "hud.pixel", &[]).map_err(
+            |e| {
+                windows::core::Error::new(
+                    windows::core::HRESULT(0x80004005u32 as i32),
+                    e.to_string(),
+                )
+            },
+        )?;
 
         let set = InputElementSet::new(HUD_INPUT_ELEMENTS);
         let device = &self.device.device;
@@ -1480,7 +1519,7 @@ renderer
             d.CreateRasterizerState(&raster_desc, Some(&mut raster_state))?;
             self.raster_state = raster_state;
 
-// Wrapping rather than clamping, because world-space texture coordinates
+            // Wrapping rather than clamping, because world-space texture coordinates
             // run past 0 and 1 by design - a 512 unit wall puts its far corner at 4.0.
             // Anisotropic filtering at 16: the ground is the most common thing on
             // screen and is nearly always seen at a grazing angle, which is exactly
@@ -1509,7 +1548,7 @@ renderer
         Ok(())
     }
 
-pub fn device(&self) -> &RenderDevice {
+    pub fn device(&self) -> &RenderDevice {
         &self.device
     }
 
@@ -1541,7 +1580,7 @@ pub fn device(&self) -> &RenderDevice {
         Ok(())
     }
 
-fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
+    fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
         // All three buffers at once: they are created together because a frame that could
         // bind one and not the others would light the world with a sun that belongs to another
         // map, or shade lampless cells, and the failure would be a picture that is subtly
@@ -1562,7 +1601,11 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
             };
             let mut buffer: Option<ID3D11Buffer> = None;
             // SAFETY: the description is complete; the out slot is a live `Option`.
-            unsafe { self.device.device.CreateBuffer(&desc, None, Some(&mut buffer))? };
+            unsafe {
+                self.device
+                    .device
+                    .CreateBuffer(&desc, None, Some(&mut buffer))?
+            };
             match slot {
                 0 => self.globals_buffer = buffer,
                 1 => self.sun_buffer = buffer,
@@ -1599,7 +1642,10 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
                 MipLevels: 1,
                 ArraySize: 1,
                 Format: DXGI_FORMAT_R32_TYPELESS,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Usage: D3D11_USAGE_DEFAULT,
                 BindFlags: mask(D3D11_BIND_DEPTH_STENCIL.0 | D3D11_BIND_SHADER_RESOURCE.0),
                 CPUAccessFlags: 0,
@@ -1628,7 +1674,10 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
                 Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
                     // One mip, like the texture it wraps. `MipLevels` counts
                     // levels, so a map with one level needs exactly one here.
-                    Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1 },
+                    Texture2D: D3D11_TEX2D_SRV {
+                        MostDetailedMip: 0,
+                        MipLevels: 1,
+                    },
                 },
             };
             let mut srv = None;
@@ -1805,7 +1854,10 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
                 MipLevels: 1,
                 ArraySize: 1,
                 Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Usage: D3D11_USAGE_DEFAULT,
                 BindFlags: mask(D3D11_BIND_SHADER_RESOURCE.0),
                 CPUAccessFlags: 0,
@@ -1820,7 +1872,10 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
                 Format: DXGI_FORMAT_R8G8B8A8_UNORM,
                 ViewDimension: windows::Win32::Graphics::Direct3D::D3D_SRV_DIMENSION_TEXTURE2D,
                 Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
-                    Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1 },
+                    Texture2D: D3D11_TEX2D_SRV {
+                        MostDetailedMip: 0,
+                        MipLevels: 1,
+                    },
                 },
             };
             let mut source_view = None;
@@ -1834,7 +1889,10 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
                 MipLevels: 1,
                 ArraySize: 1,
                 Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Usage: D3D11_USAGE_DEFAULT,
                 BindFlags: mask(D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0),
                 CPUAccessFlags: 0,
@@ -1863,10 +1921,12 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
                 d.CreateRenderTargetView(&texture, Some(&rtv_desc), Some(&mut target))?;
                 let srv_desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
                     Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                    ViewDimension:
-                        windows::Win32::Graphics::Direct3D::D3D_SRV_DIMENSION_TEXTURE2D,
+                    ViewDimension: windows::Win32::Graphics::Direct3D::D3D_SRV_DIMENSION_TEXTURE2D,
                     Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
-                        Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1 },
+                        Texture2D: D3D11_TEX2D_SRV {
+                            MostDetailedMip: 0,
+                            MipLevels: 1,
+                        },
                     },
                 };
                 let mut view = None;
@@ -1990,7 +2050,10 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
                 MipLevels: 1,
                 ArraySize: 1,
                 Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Usage: D3D11_USAGE_DEFAULT,
                 // Readable, never renderable: the pass draws its answer straight
                 // onto the back buffer, and `CopyResource` is the copy's only
@@ -2008,7 +2071,10 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
                 Format: DXGI_FORMAT_R8G8B8A8_UNORM,
                 ViewDimension: windows::Win32::Graphics::Direct3D::D3D_SRV_DIMENSION_TEXTURE2D,
                 Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
-                    Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1 },
+                    Texture2D: D3D11_TEX2D_SRV {
+                        MostDetailedMip: 0,
+                        MipLevels: 1,
+                    },
                 },
             };
             let mut view = None;
@@ -2139,26 +2205,25 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
                               scale_x: f32,
                               scale_y: f32|
              -> windows::core::Result<()> {
-                    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                    ctx.Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))?;
-                    if !mapped.pData.is_null() {
-                        let params = [step_x, step_y, scale_x, scale_y];
-                        std::ptr::copy_nonoverlapping(
-                            params.as_ptr(),
-                            mapped.pData as *mut f32,
-                            params.len(),
-                        );
-                    }
-                    ctx.Unmap(buffer, 0);
-                    Ok(())
-                };
+                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                ctx.Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))?;
+                if !mapped.pData.is_null() {
+                    let params = [step_x, step_y, scale_x, scale_y];
+                    std::ptr::copy_nonoverlapping(
+                        params.as_ptr(),
+                        mapped.pData as *mut f32,
+                        params.len(),
+                    );
+                }
+                ctx.Unmap(buffer, 0);
+                Ok(())
+            };
 
             // Drop the world pass's texture bindings before the copy: the source
             // texture is written by `CopyResource` on the GPU right after, and a
             // resource that is both a shader input and a copy destination is a
             // hazard the debug layer flags and the runtime leaves undefined.
-            let unbound: [Option<ID3D11ShaderResourceView>; 8] =
-                std::array::from_fn(|_| None);
+            let unbound: [Option<ID3D11ShaderResourceView>; 8] = std::array::from_fn(|_| None);
             ctx.PSSetShaderResources(0, Some(&unbound));
 
             // Copy the finished frame whole. The back buffer is only read from
@@ -2205,13 +2270,27 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
             ctx.PSSetShader(Some(&blur_shader), None);
             for _ in 0..bloom::BLUR_ITERATIONS {
                 // Horizontal, ping into pong.
-                set_params(ctx, &param_buffer, 1.0 / half_w, 0.0, 1.0 / half_w, 1.0 / half_h)?;
+                set_params(
+                    ctx,
+                    &param_buffer,
+                    1.0 / half_w,
+                    0.0,
+                    1.0 / half_w,
+                    1.0 / half_h,
+                )?;
                 ctx.OMSetRenderTargets(Some(&[Some(pong_target.clone())]), None);
                 ctx.PSSetShaderResources(0, Some(&[Some(ping_view.clone())]));
                 ctx.Draw(3, 0);
                 // Vertical, pong back into ping: the pair closes each
                 // iteration, leaving the composite's input in one place.
-                set_params(ctx, &param_buffer, 0.0, 1.0 / half_h, 1.0 / half_w, 1.0 / half_h)?;
+                set_params(
+                    ctx,
+                    &param_buffer,
+                    0.0,
+                    1.0 / half_h,
+                    1.0 / half_w,
+                    1.0 / half_h,
+                )?;
                 ctx.OMSetRenderTargets(Some(&[Some(ping_target.clone())]), None);
                 ctx.PSSetShaderResources(0, Some(&[Some(pong_view.clone())]));
                 ctx.Draw(3, 0);
@@ -2263,20 +2342,28 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
                 pipeline.viewport.clone(),
             )
         };
-        let (vertex_shader, pixel_shader, sampler, depth_state, param_buffer, source, source_view, viewport) =
-            match handles_of(&self.fxaa) {
-                (
-                    Some(vs),
-                    Some(pixel),
-                    Some(sampler),
-                    Some(depth),
-                    Some(params),
-                    Some(source),
-                    Some(view),
-                    viewport,
-                ) => (vs, pixel, sampler, depth, params, source, view, viewport),
-                _ => return Ok(0),
-            };
+        let (
+            vertex_shader,
+            pixel_shader,
+            sampler,
+            depth_state,
+            param_buffer,
+            source,
+            source_view,
+            viewport,
+        ) = match handles_of(&self.fxaa) {
+            (
+                Some(vs),
+                Some(pixel),
+                Some(sampler),
+                Some(depth),
+                Some(params),
+                Some(source),
+                Some(view),
+                viewport,
+            ) => (vs, pixel, sampler, depth, params, source, view, viewport),
+            _ => return Ok(0),
+        };
         let Some(back_buffer) = self.device.back_buffer.clone() else {
             return Ok(0);
         };
@@ -2298,14 +2385,15 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
             // walk measures in. Mapped inline because it changes with the
             // viewport every frame.
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            ctx.Map(&param_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))?;
+            ctx.Map(
+                &param_buffer,
+                0,
+                D3D11_MAP_WRITE_DISCARD,
+                0,
+                Some(&mut mapped),
+            )?;
             if !mapped.pData.is_null() {
-                let texel = [
-                    1.0 / viewport.Width,
-                    1.0 / viewport.Height,
-                    0.0,
-                    0.0,
-                ];
+                let texel = [1.0 / viewport.Width, 1.0 / viewport.Height, 0.0, 0.0];
                 std::ptr::copy_nonoverlapping(
                     texel.as_ptr(),
                     mapped.pData as *mut f32,
@@ -2413,7 +2501,7 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
         Ok(())
     }
 
-/// Write the sun and ambient constants.
+    /// Write the sun and ambient constants.
     ///
     /// Separate from [`Self::upload_globals`] because these change when the map changes
     /// rather than every frame, and because they live in their own buffer so that the
@@ -2601,50 +2689,50 @@ fn create_globals_buffer(&mut self) -> windows::core::Result<()> {
         Ok(())
     }
 
-/// Draw one frame of the uploaded world from `camera`.
-///
-/// `lights` is packed into the constant buffer every frame, so a light can be
-/// moved, added or removed between frames without touching the vertex data.
-pub fn render(
-    &mut self,
-    camera: &Camera,
-    lights: &[Light],
-    weather: Weather,
-) -> windows::core::Result<()> {
-    let aspect = self.device.width() as f32 / self.device.height().max(1) as f32;
-    // The frame's lighting is packed here rather than in `upload_globals`,
-    // because packing needs the screen size and the camera together: the cells
-    // are a screen-space answer to which lamps this window can see, and the
-    // caller's list is only the lamps that exist.
-    let frame = lightgrid::pack_frame(
-        camera,
-        self.device.width().max(1) as f32,
-        self.device.height().max(1) as f32,
-        lights,
-    );
-    let mut globals = Globals::from_camera(camera, aspect, &frame.lights);
-    globals.apply_weather(weather);
-    // The grid arrives before the globals so a frame never draws with a cell
-    // list naming slots the globals buffer has not been given yet.
-    self.upload_light_grid(&frame.grid)?;
-    self.upload_globals(&globals)?;
+    /// Draw one frame of the uploaded world from `camera`.
+    ///
+    /// `lights` is packed into the constant buffer every frame, so a light can be
+    /// moved, added or removed between frames without touching the vertex data.
+    pub fn render(
+        &mut self,
+        camera: &Camera,
+        lights: &[Light],
+        weather: Weather,
+    ) -> windows::core::Result<()> {
+        let aspect = self.device.width() as f32 / self.device.height().max(1) as f32;
+        // The frame's lighting is packed here rather than in `upload_globals`,
+        // because packing needs the screen size and the camera together: the cells
+        // are a screen-space answer to which lamps this window can see, and the
+        // caller's list is only the lamps that exist.
+        let frame = lightgrid::pack_frame(
+            camera,
+            self.device.width().max(1) as f32,
+            self.device.height().max(1) as f32,
+            lights,
+        );
+        let mut globals = Globals::from_camera(camera, aspect, &frame.lights);
+        globals.apply_weather(weather);
+        // The grid arrives before the globals so a frame never draws with a cell
+        // list naming slots the globals buffer has not been given yet.
+        self.upload_light_grid(&frame.grid)?;
+        self.upload_globals(&globals)?;
 
-    // The shadow pass runs before the screen pass, so its output binding does
-    // not have to be stripped and handed straight back: `begin_pass` replaces
-    // the whole output section anyway. The matrix follows the sun the map
-    // actually asked for, normalised in `apply_weather`, chasing the camera eye.
-    if self.index_count > 0 {
-        let travel = Vec3 {
-            x: globals.sun_direction[0],
-            y: globals.sun_direction[1],
-            z: globals.sun_direction[2],
-        };
-        let sun_matrix = shadow::view_projection(camera.eye, travel);
-        self.draw_shadow_pass(&sun_matrix)?;
-    }
-    if !self.begin_pass() {
-        return Ok(());
-    }
+        // The shadow pass runs before the screen pass, so its output binding does
+        // not have to be stripped and handed straight back: `begin_pass` replaces
+        // the whole output section anyway. The matrix follows the sun the map
+        // actually asked for, normalised in `apply_weather`, chasing the camera eye.
+        if self.index_count > 0 {
+            let travel = Vec3 {
+                x: globals.sun_direction[0],
+                y: globals.sun_direction[1],
+                z: globals.sun_direction[2],
+            };
+            let sun_matrix = shadow::view_projection(camera.eye, travel);
+            self.draw_shadow_pass(&sun_matrix)?;
+        }
+        if !self.begin_pass() {
+            return Ok(());
+        }
 
         if self.index_count == 0 {
             // Nothing uploaded: the clear from `begin_pass` is the whole frame.
@@ -2657,7 +2745,7 @@ pub fn render(
             let ctx = &self.device.context;
             ctx.VSSetShader(self.vertex_shader.as_ref(), None);
             ctx.PSSetShader(self.pixel_shader.as_ref(), None);
-ctx.VSSetConstantBuffers(0, Some(std::slice::from_ref(&self.globals_buffer)));
+            ctx.VSSetConstantBuffers(0, Some(std::slice::from_ref(&self.globals_buffer)));
             ctx.PSSetConstantBuffers(0, Some(std::slice::from_ref(&self.globals_buffer)));
             // Slot 1 is the sun. Both stages: the vertex shader does not read it yet, but
             // binding it in one place means a future sky drawn as geometry gets it without
@@ -2676,7 +2764,7 @@ ctx.VSSetConstantBuffers(0, Some(std::slice::from_ref(&self.globals_buffer)));
             ctx.PSSetSamplers(1, Some(std::slice::from_ref(&self.shadow_sampler)));
             ctx.IASetInputLayout(self.input_layout.as_ref());
             ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-ctx.PSSetSamplers(0, Some(std::slice::from_ref(&self.sampler)));
+            ctx.PSSetSamplers(0, Some(std::slice::from_ref(&self.sampler)));
 
             // The three texture arrays, in the order the shader declares them: albedo,
             // normal, then ORM. Bound before the draw because a sampler left over from
@@ -2759,7 +2847,10 @@ ctx.PSSetSamplers(0, Some(std::slice::from_ref(&self.sampler)));
     /// Must be called after [`Renderer::render`], with no depth clear in between:
     /// the overlay shares the back buffer and blends over whatever the world pass
     /// left there. An empty batch is a no-op, so a closed console costs nothing.
-    pub fn draw_overlay(&mut self, batch: &crate::render::hud::TextBatch) -> windows::core::Result<()> {
+    pub fn draw_overlay(
+        &mut self,
+        batch: &crate::render::hud::TextBatch,
+    ) -> windows::core::Result<()> {
         self.hud.index_count = 0;
         if batch.is_empty() {
             return Ok(());
@@ -2810,7 +2901,7 @@ ctx.PSSetSamplers(0, Some(std::slice::from_ref(&self.sampler)));
         &mut self,
         vertices: &[crate::render::hud::TextVertex],
     ) -> windows::core::Result<()> {
-let needed = std::mem::size_of_val(vertices).max(1) as u32;
+        let needed = std::mem::size_of_val(vertices).max(1) as u32;
         let desc = D3D11_BUFFER_DESC {
             ByteWidth: needed,
             Usage: D3D11_USAGE_DYNAMIC,
@@ -2833,7 +2924,11 @@ let needed = std::mem::size_of_val(vertices).max(1) as u32;
         if must_recreate {
             let mut buffer = None;
             // SAFETY: the description is complete and the out slot is valid.
-            unsafe { self.device.device.CreateBuffer(&desc, None, Some(&mut buffer))? };
+            unsafe {
+                self.device
+                    .device
+                    .CreateBuffer(&desc, None, Some(&mut buffer))?
+            };
             self.hud.vertex_buffer = buffer;
         }
         let Some(buffer) = &self.hud.vertex_buffer else {
@@ -2880,7 +2975,11 @@ let needed = std::mem::size_of_val(vertices).max(1) as u32;
         if must_recreate {
             let mut buffer = None;
             // SAFETY: the description is complete and the out slot is valid.
-            unsafe { self.device.device.CreateBuffer(&desc, None, Some(&mut buffer))? };
+            unsafe {
+                self.device
+                    .device
+                    .CreateBuffer(&desc, None, Some(&mut buffer))?
+            };
             self.hud.index_buffer = buffer;
         }
         let Some(buffer) = &self.hud.index_buffer else {
@@ -2929,7 +3028,7 @@ let needed = std::mem::size_of_val(vertices).max(1) as u32;
         Ok(())
     }
 
-/// Present the finished frame, counting it in the stats.
+    /// Present the finished frame, counting it in the stats.
     ///
     /// `max_fps` is the frame ceiling, or zero for none. See
     /// [`Device::present`] for why the wait lives here.
@@ -2973,7 +3072,7 @@ mod tests {
     use super::*;
     use crate::math::{Mat4, Vec3};
 
-/// The Rust `Globals` and the HLSL `cbuffer` are two halves of one contract.
+    /// The Rust `Globals` and the HLSL `cbuffer` are two halves of one contract.
     ///
     /// Nothing checks this at runtime, and a mismatch does not crash: the shader simply
     /// reads misaligned floats. When the sun was four bytes early every weather value was
@@ -3063,7 +3162,11 @@ mod tests {
             assert_eq!(found, *expected, "{name} is at the wrong offset");
         }
         assert_eq!(size_of::<ShadowGlobals>(), ShadowGlobals::SIZE);
-        assert_eq!(ShadowGlobals::SIZE, 80, "four matrix rows plus one of params");
+        assert_eq!(
+            ShadowGlobals::SIZE,
+            80,
+            "four matrix rows plus one of params"
+        );
         // The bias the shader widens for slope is written in normalised depth
         // units; a value outside 0..1 would mean the constants disagree about
         // where the depth window ends.
@@ -3339,7 +3442,8 @@ mod tests {
             globals.sun_direction
         );
         assert!(
-            (globals.sun_direction[0].abs() + globals.sun_direction[1].abs()
+            (globals.sun_direction[0].abs()
+                + globals.sun_direction[1].abs()
                 + globals.sun_direction[2].abs()
                 - 1.0)
                 .abs()
@@ -3412,12 +3516,4 @@ mod tests {
             Globals::default().sun_direction
         );
     }
-
 }
-
-
-
-
-
-
-

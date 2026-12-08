@@ -374,6 +374,7 @@ pub fn text_source(name: &str) -> Option<PathBuf> {
 /// The newest of the three formats wins, so an edited `.vmf` beats a compile of
 /// an older `.map` and a `.map` edited today beats a `.bsp` written last week.
 pub fn load(name: &str) -> (map::MapData, Source) {
+    crate::physics::vbsp::clear_embedded_materials();
     let direct = Path::new(name);
     let has_directory = direct.components().count() > 1;
     let has_extension = direct
@@ -655,8 +656,8 @@ pub fn compile(name: &str) -> Result<PathBuf, String> {
                 let source = std::fs::read_to_string(&text)
                     .map_err(|e| format!("{}: {e}", text.display()))?;
                 let parsed = if extension == "vmf" {
-                    let file = vmf::parse(&source)
-                        .map_err(|e| format!("{}: {e}", text.display()))?;
+                    let file =
+                        vmf::parse(&source).map_err(|e| format!("{}: {e}", text.display()))?;
                     let (brushes, lights, spawn, sun) = vmf::to_map_data_with_sun(&file);
                     map::MapData {
                         spawn,
@@ -668,8 +669,8 @@ pub fn compile(name: &str) -> Result<PathBuf, String> {
                         sun,
                     }
                 } else {
-                    let mut parsed = map::parse(&source)
-                        .map_err(|e| format!("{}: {e}", text.display()))?;
+                    let mut parsed =
+                        map::parse(&source).map_err(|e| format!("{}: {e}", text.display()))?;
                     attach_sibling_sun(&mut parsed, &text);
                     parsed
                 };
@@ -744,10 +745,8 @@ mod tests {
         // and loses the light. A map that set the sun at sunset then rendered
         // at midday, with nothing in the console to say why, because the
         // `.bsp` had loaded perfectly.
-        let directory = std::env::temp_dir().join(format!(
-            "engine_sun_sidecar_{}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("engine_sun_sidecar_{}", std::process::id()));
         std::fs::create_dir_all(&directory).expect("a temp directory");
         let vmf = directory.join("sunny.vmf");
         // A box, emitted the way the map generators do: six planes, and a brush
@@ -800,8 +799,7 @@ mod tests {
         // actually picks, and it is the one that has nowhere to keep a sun of
         // its own.
         let bsp = directory.join("sunny.bsp");
-        std::fs::write(&bsp, bspfile::write(&map::MapData::empty()))
-            .expect("the cache is written");
+        std::fs::write(&bsp, bspfile::write(&map::MapData::empty())).expect("the cache is written");
         let sun = sun_from_sibling_vmf(&bsp).expect("the sun should be read beside it");
         assert!(
             sun.intensity > 0.0 && sun.intensity < 1.0,
@@ -819,7 +817,11 @@ mod tests {
         );
         // Warm direct light, cool ambient - the two are separate in a `.vmf`
         // and have to stay separate here, or one silently overwrites the other.
-        assert!(sun.color.x > sun.color.z, "the sun is warm: {:?}", sun.color);
+        assert!(
+            sun.color.x > sun.color.z,
+            "the sun is warm: {:?}",
+            sun.color
+        );
         assert!(
             sun.ambient.z > sun.ambient.x,
             "the sky is cool: {:?}",
@@ -1000,11 +1002,23 @@ mod tests {
 
         let (loaded, source) = load(&vmf.to_string_lossy());
         if vmf_is_newer {
-            assert!(matches!(source, Source::Vmf(_)), "newer VMF should win, got {source:?}");
-            assert!(!loaded.brushes.is_empty(), "the edited VMF geometry came across");
+            assert!(
+                matches!(source, Source::Vmf(_)),
+                "newer VMF should win, got {source:?}"
+            );
+            assert!(
+                !loaded.brushes.is_empty(),
+                "the edited VMF geometry came across"
+            );
         } else {
-            assert!(matches!(source, Source::ValveBsp(_)), "compiled BSP should win, got {source:?}");
-            assert!(loaded.surfaces.len() > 100, "the real compiled faces came across");
+            assert!(
+                matches!(source, Source::ValveBsp(_)),
+                "compiled BSP should win, got {source:?}"
+            );
+            assert!(
+                loaded.surfaces.len() > 100,
+                "the real compiled faces came across"
+            );
         }
     }
 
@@ -1092,7 +1106,7 @@ mod tests {
         let picked = source.path().expect("a saved map has a source");
         assert_eq!(picked, found);
         let _ = std::fs::remove_file(&path);
-    }   
+    }
 
     #[test]
     fn an_extension_on_the_downloaded_name_is_replaced_with_bsp() {
@@ -1122,7 +1136,9 @@ mod tests {
         // tolerate: joining it verbatim writes wherever the sender asks.
         let path = save_downloaded("../../evil", b"x").expect("save");
         assert_eq!(
-            path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
+            path.parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str()),
             Some("maps"),
             "the write stayed inside maps/"
         );

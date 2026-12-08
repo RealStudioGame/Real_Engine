@@ -26,7 +26,6 @@ use crate::physics::brush::Brush;
 use crate::physics::map::{MapData, MapLight};
 use crate::physics::mapfile;
 use crate::render::geometry::Mesh;
-use crate::render::texture::MaterialMaps;
 use crate::render::Renderer;
 
 /// What the loader is doing right now.
@@ -129,9 +128,6 @@ pub struct MapLoader {
     brushes: Vec<Brush>,
     /// The mesh, once built.
     mesh: Option<Mesh>,
-    /// Materials generated so far; the last one to be built is not yet in
-    /// `stage`, so this is authoritative.
-    materials: Vec<MaterialMaps>,
 }
 
 impl Default for MapLoader {
@@ -148,7 +144,6 @@ impl MapLoader {
             map_data: None,
             brushes: Vec::new(),
             mesh: None,
-            materials: Vec::new(),
         }
     }
 
@@ -161,7 +156,6 @@ impl MapLoader {
         self.map_data = None;
         self.brushes.clear();
         self.mesh = None;
-        self.materials.clear();
     }
 
     /// The lights the map held, once parsing is done.
@@ -273,10 +267,7 @@ impl MapLoader {
                     }
                     self.stage = LoadStage::UploadingMesh;
                 } else {
-                    self.stage = LoadStage::BuildingMesh {
-                        built: end,
-                        total,
-                    };
+                    self.stage = LoadStage::BuildingMesh { built: end, total };
                 }
             }
             LoadStage::UploadingMesh => {
@@ -288,7 +279,7 @@ impl MapLoader {
                     Ok(()) => {
                         self.stage = LoadStage::GeneratingTextures {
                             done: 0,
-                            total: crate::render::texture::MATERIAL_COUNT,
+                            total: crate::render::texture::BUILTIN_MATERIAL_COUNT,
                         };
                     }
                     Err(err) => {
@@ -301,15 +292,10 @@ impl MapLoader {
                 // the bulk of the load time, and drawing between them is the
                 // whole reason the loader is staged.
                 let next = done + 1;
-                self.materials
-                    .push(MaterialMaps::for_material(done as u16));
                 if next >= total {
                     self.stage = LoadStage::UploadingTextures;
                 } else {
-                    self.stage = LoadStage::GeneratingTextures {
-                        done: next,
-                        total,
-                    };
+                    self.stage = LoadStage::GeneratingTextures { done: next, total };
                 }
             }
             LoadStage::UploadingTextures => {

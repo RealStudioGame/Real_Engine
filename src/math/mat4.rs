@@ -22,12 +22,7 @@ impl Mat4 {
     pub const ZERO: Mat4 = Mat4([0.0; 16]);
 
     #[inline]
-    pub const fn from_cols(
-        x: [f32; 4],
-        y: [f32; 4],
-        z: [f32; 4],
-        w: [f32; 4],
-    ) -> Self {
+    pub const fn from_cols(x: [f32; 4], y: [f32; 4], z: [f32; 4], w: [f32; 4]) -> Self {
         Mat4([
             x[0], y[0], z[0], w[0], //
             x[1], y[1], z[1], w[1], //
@@ -76,7 +71,8 @@ impl Mat4 {
         let (a, b) = (self.0, rhs.0);
         for r in 0..4 {
             for c in 0..4 {
-                out[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c]
+                out[r * 4 + c] = a[r * 4] * b[c]
+                    + a[r * 4 + 1] * b[4 + c]
                     + a[r * 4 + 2] * b[8 + c]
                     + a[r * 4 + 3] * b[12 + c];
             }
@@ -249,10 +245,22 @@ impl Mat4 {
         // keeps that placement obvious; `from_cols` would transpose the basis and
         // drop the translation into the unused `w` row.
         Mat4([
-            r.x, u.x, f.x, 0.0, //
-            r.y, u.y, f.y, 0.0, //
-            r.z, u.z, f.z, 0.0, //
-            -eye.dot(r), -eye.dot(u), -eye.dot(f), 1.0,
+            r.x,
+            u.x,
+            f.x,
+            0.0, //
+            r.y,
+            u.y,
+            f.y,
+            0.0, //
+            r.z,
+            u.z,
+            f.z,
+            0.0, //
+            -eye.dot(r),
+            -eye.dot(u),
+            -eye.dot(f),
+            1.0,
         ])
     }
 
@@ -261,10 +269,22 @@ impl Mat4 {
         let f = 1.0 / (fov_y_deg.to_radians() * 0.5).tan();
         let h = f / aspect.max(1e-6);
         Mat4([
-            h, 0.0, 0.0, 0.0, //
-            0.0, f, 0.0, 0.0, //
-            0.0, 0.0, far / (far - near), 1.0, //
-            0.0, 0.0, -far * near / (far - near), 0.0,
+            h,
+            0.0,
+            0.0,
+            0.0, //
+            0.0,
+            f,
+            0.0,
+            0.0, //
+            0.0,
+            0.0,
+            far / (far - near),
+            1.0, //
+            0.0,
+            0.0,
+            -far * near / (far - near),
+            0.0,
         ])
     }
 
@@ -347,7 +367,11 @@ mod tests {
 
     #[test]
     fn look_at_lh_puts_right_on_negative_y() {
-        let view = Mat4::look_at_lh(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0));
+        let view = Mat4::look_at_lh(
+            Vec3::ZERO,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
         // World +Y is the player's left in a Z-up left-handed world, so it lands
         // on the negative view X axis.
         let seen = view.transform_point(Vec3::new(0.0, 8.0, 0.0));
@@ -363,7 +387,10 @@ mod tests {
         let forward = Vec3::new(0.5, -0.3, -0.2).normalize_or(Vec3::new(1.0, 0.0, 0.0));
         let view = Mat4::look_at_lh(eye, forward, Vec3::new(0.0, 0.0, 1.0));
         let seen = view.transform_point(eye);
-        assert!(seen.length() < 1e-3, "eye should map to the origin, got {seen}");
+        assert!(
+            seen.length() < 1e-3,
+            "eye should map to the origin, got {seen}"
+        );
     }
 
     #[test]

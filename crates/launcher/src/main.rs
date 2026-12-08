@@ -15,7 +15,7 @@ use engine::core::types::{Buttons, UserCmd};
 
 use engine::entity::{Entities, TriggerEvent};
 use engine::loading::{LoadStage, MapLoader};
-use engine::npc::{Npcs, WALK_SPEED};
+use engine::npc::{Npc, Npcs, WALK_SPEED};
 use engine::weapon::{Shot, Trigger, Weapon, WeaponSpec};
 use engine::math::{QAngle, Vec3};
 use engine::physics::map::MapData;
@@ -24,7 +24,10 @@ use engine::physics::movement::{player_move, MoveConfig, MoveState};
 use engine::physics::trace::Hull;
 use engine::physics::CollisionWorld;
 use engine::platform::{CursorLock, TickClock, Window};
-use engine::render::console_view::{draw_crosshair, draw_fps, draw_log};
+use engine::render::console_view::{
+    draw_crosshair, draw_fps, draw_hud_line, draw_log, draw_status_row,
+};
+use engine::sandbox::{self, Request, SpawnKind};
 use engine::render::hud::{draw_load_error, draw_loading, draw_nametags};
 use engine::render::{
     build_map_mesh, Camera, ConsoleView, Light, Rect, Renderer, TextBatch, palette,
@@ -44,6 +47,10 @@ enum Phase {
 const CONSOLE_LINES: usize = 14;
 const CAMERA_EYE_HEIGHT: f32 = 64.0;
 const MAX_HEALTH: f32 = 100.0;
+/// Falling faster than this hurts, in units a second.
+const FALL_SAFE_SPEED: f32 = 580.0;
+/// Damage per unit of speed over [`FALL_SAFE_SPEED`]; a 1024 u/s fall kills.
+const FALL_DAMAGE_PER_SPEED: f32 = 100.0 / 444.0;
 
 const DEFAULT_SUN: engine::physics::map::SunSettings =
     engine::physics::map::SunSettings::new_const();
@@ -94,6 +101,8 @@ struct World {
     entities_from: String,
     used_last_tick: bool,
     health: f32,
+    god: bool,
+    noclip: bool,
     npc_colliders: Vec<engine::physics::brush::Brush>,
     npc_moved: Vec<(engine::core::types::EntityId, Vec3)>,
 }
@@ -132,6 +141,8 @@ impl World {
             entities_from,
             used_last_tick: false,
             health: MAX_HEALTH,
+            god: false,
+            noclip: false,
             npc_colliders: Vec::new(),
             npc_moved: Vec::new(),
         };
@@ -181,6 +192,8 @@ impl World {
             entities_from: String::new(),
             used_last_tick: false,
             health: MAX_HEALTH,
+            god: false,
+            noclip: false,
             npc_colliders: Vec::new(),
             npc_moved: Vec::new(),
         }
@@ -284,7 +297,14 @@ impl World {
     }
 
     fn simulate(&mut self, state: &mut MoveState, cmd: &UserCmd, dt: f32, config: &MoveConfig) {
+        let was_airborne = !state.on_ground;
+        let fall_speed = -state.velocity.z;
         player_move(&self.collision, state, cmd, dt, config);
+        if !self.noclip && was_airborne && state.on_ground && fall_speed > FALL_SAFE_SPEED {
+            let damage = (fall_speed - FALL_SAFE_SPEED) * FALL_DAMAGE_PER_SPEED;
+            commands::say_error(format!("hard landing: -{:.0}", damage));
+            self.hurt_player(damage, state);
+        }
 
         if self.out_of_world(state.origin) {
             let spawn = self.map.spawn;
@@ -296,10 +316,14 @@ impl World {
         }
 
         let moved = self.entities.tick(&mut self.collision, dt);
+        let bitten = self.npcs.hunt(state.origin, dt);
         self.npcs
             .tick(&self.collision, dt, WALK_SPEED, &mut self.npc_moved);
         if !self.npc_moved.is_empty() {
             self.publish_npcs();
+        }
+        if bitten > 0.0 {
+            self.hurt_player(bitten, state);
         }
 
         for event in self.entities.touch_player(state.origin, state.hull, dt) {
@@ -310,15 +334,7 @@ impl World {
                     state.velocity = Vec3::ZERO;
                 }
                 TriggerEvent::Hurt { per_second } => {
-                    self.health = (self.health - per_second * dt).max(0.0);
-                    if self.health <= 0.0 {
-                        let spawn = self.map.spawn;
-                        let (safe, _) = self.collision.find_safe_position(spawn, state.hull);
-                        state.origin = safe;
-                        self.health = MAX_HEALTH;
-                        state.velocity = Vec3::ZERO;
-                        commands::say_ok("you died; back at the start");
-                    }
+                    self.hurt_player(per_second * dt, state);
                 }
                 TriggerEvent::Fired { .. } => {}
             }
@@ -340,6 +356,104 @@ impl World {
             state.origin = to;
         }
         let _ = moved;
+    }
+
+    /// Take health off the player. Does nothing in god mode; at zero the player
+    /// dies and starts again at the spawn.
+    fn hurt_player(&mut self, amount: f32, state: &mut MoveState) {
+        if self.god || amount <= 0.0 {
+            return;
+        }
+        self.health = (self.health - amount).max(0.0);
+        if self.health <= 0.0 {
+            self.respawn(state, "you died; back at the start");
+        }
+    }
+
+    fn respawn(&mut self, state: &mut MoveState, message: &str) {
+        let spawn = self.map.spawn;
+        let (safe, _) = self.collision.find_safe_position(spawn, state.hull);
+        state.origin = safe;
+        state.velocity = Vec3::ZERO;
+        self.health = MAX_HEALTH;
+        commands::say_ok(message);
+    }
+
+    /// Apply one console request to the running game.
+    fn handle_request(&mut self, request: Request, state: &mut MoveState, angles: &QAngle) {
+        match request {
+            Request::SpawnNpc { count } => {
+                let forward = forward_from(*angles);
+                let flat = Vec3::new(forward.x, forward.y, 0.0);
+                let flat = if flat.length() > 1e-3 {
+                    flat / flat.length()
+                } else {
+                    Vec3::new(1.0, 0.0, 0.0)
+                };
+                let right = Vec3::new(flat.y, -flat.x, 0.0);
+                let yaw = (-flat.y).atan2(-flat.x).to_degrees();
+                let hull = Npc::new(engine::core::types::EntityId(0), Vec3::ZERO, 0.0).hull();
+                for index in 0..count {
+                    let spread = index as f32 - (count as f32 - 1.0) * 0.5;
+                    let wanted = state.origin + flat * 160.0 + right * (spread * 48.0);
+                    let (at, _) = self.collision.find_safe_position(wanted, hull);
+                    self.npcs.spawn_hostile(at, yaw);
+                }
+                self.publish_npcs();
+                commands::say_ok(format!("spawned {count} hostile; {} standing", self.npcs.alive()));
+            }
+            Request::Give { weapon } => match WeaponSpec::by_name(&weapon) {
+                Some(spec) => {
+                    self.weapon = Some(Weapon::new(spec));
+                    commands::say_ok(format!("you now hold the {}", spec.name));
+                }
+                None => {
+                    let names: Vec<&str> = WeaponSpec::ALL.iter().map(|spec| spec.name).collect();
+                    commands::say_error(format!(
+                        "no weapon called \"{weapon}\"; try: {}",
+                        names.join(", ")
+                    ));
+                }
+            },
+            Request::God(flag) => {
+                self.god = flag.unwrap_or(!self.god);
+                commands::say_ok(format!("god mode {}", if self.god { "on" } else { "off" }));
+            }
+            Request::Noclip(flag) => {
+                self.noclip = flag.unwrap_or(!self.noclip);
+                if !self.noclip {
+                    state.velocity = Vec3::ZERO;
+                    let (safe, _) = self.collision.find_safe_position(state.origin, state.hull);
+                    state.origin = safe;
+                }
+                commands::say_ok(format!("noclip {}", if self.noclip { "on" } else { "off" }));
+            }
+            Request::Kill => self.respawn(state, "you killed yourself; back at the start"),
+            Request::Heal(amount) => {
+                self.health = (self.health + amount).min(MAX_HEALTH);
+                commands::say_ok(format!("health {:.0}", self.health));
+            }
+            Request::Hurt(amount) => {
+                if self.god {
+                    commands::say_error("god mode is on; nothing happened");
+                } else {
+                    self.hurt_player(amount, state);
+                    commands::say_ok(format!("health {:.0}", self.health));
+                }
+            }
+        }
+    }
+
+    /// The vitals line the HUD shows: health, weapon, and any cheat that is on.
+    fn vitals(&self) -> String {
+        let mut line = format!("HP {}  {}", self.health.ceil() as i32, self.weapon_status());
+        if self.god {
+            line.push_str("  GOD");
+        }
+        if self.noclip {
+            line.push_str("  NOCLIP");
+        }
+        line
     }
 
     fn summary(&self) -> String {
@@ -482,6 +596,78 @@ fn register_launcher_commands() {
     );
 
     cvar::register_command(
+        "spawn",
+        "Spawns hostile people in front of you: spawn npc [count]",
+        cvar::CVarFlags::NONE,
+        |_, args| match sandbox::parse_spawn(args) {
+            Ok(SpawnKind::Npc(count)) => sandbox::push(Request::SpawnNpc { count }),
+            Err(error) => commands::say_error(error),
+        },
+    );
+
+    cvar::register_command(
+        "give",
+        "Swaps your weapon: give knife, pistol, revolver, smg or rifle",
+        cvar::CVarFlags::NONE,
+        |_, args| {
+            let name = args.trim();
+            if name.is_empty() {
+                let names: Vec<&str> = WeaponSpec::ALL.iter().map(|spec| spec.name).collect();
+                commands::say_ok(format!("weapons: {}", names.join(", ")));
+            } else {
+                sandbox::push(Request::Give { weapon: name.to_string() });
+            }
+        },
+    );
+
+    cvar::register_command(
+        "god",
+        "Makes you invulnerable: god, god on or god off",
+        cvar::CVarFlags::NONE,
+        |_, args| match sandbox::parse_toggle(args) {
+            Ok(flag) => sandbox::push(Request::God(flag)),
+            Err(error) => commands::say_error(error),
+        },
+    );
+
+    cvar::register_command(
+        "noclip",
+        "Flies through walls: noclip, noclip on or noclip off. Space rises, Ctrl descends",
+        cvar::CVarFlags::NONE,
+        |_, args| match sandbox::parse_toggle(args) {
+            Ok(flag) => sandbox::push(Request::Noclip(flag)),
+            Err(error) => commands::say_error(error),
+        },
+    );
+
+    cvar::register_command(
+        "kill",
+        "Kills you, which sends you back to the spawn",
+        cvar::CVarFlags::NONE,
+        |_, _| sandbox::push(Request::Kill),
+    );
+
+    cvar::register_command(
+        "heal",
+        "Restores health: heal [amount], 100 by default",
+        cvar::CVarFlags::NONE,
+        |_, args| match sandbox::parse_amount(args, 100.0) {
+            Ok(amount) => sandbox::push(Request::Heal(amount)),
+            Err(error) => commands::say_error(error),
+        },
+    );
+
+    cvar::register_command(
+        "hurt",
+        "Damages you: hurt [amount], 25 by default",
+        cvar::CVarFlags::NONE,
+        |_, args| match sandbox::parse_amount(args, 25.0) {
+            Ok(amount) => sandbox::push(Request::Hurt(amount)),
+            Err(error) => commands::say_error(error),
+        },
+    );
+
+    cvar::register_command(
         "quit",
         "Leaves the game.",
         cvar::CVarFlags::NONE,
@@ -572,6 +758,113 @@ fn say_and_print(text: impl Into<String>) {
     eprintln!("{text}");
 }
 
+/// Load an optional subsystem DLL and hand back the module.
+///
+/// A missing file is reported by [`loader::discover_modules`] already, so this
+/// stays quiet in that case and only speaks up when a file exists but cannot be
+/// loaded or has no interface symbol.
+fn load_subsystem(file: &str, version_symbol: &str) -> Option<loader::Module> {
+    let path = loader::find_module(file)?;
+    match loader::load_module(&path.to_string_lossy(), version_symbol) {
+        Ok(module) => Some(module),
+        Err(error) => {
+            println!("{file}: {error}");
+            None
+        }
+    }
+}
+
+/// Read a UTF-8 string a module wrote into a caller-owned buffer.
+///
+/// Every text export has the same `(out, capacity) -> length` shape, so one
+/// helper covers the backend name, adapter name and error text.
+fn module_text(module: &loader::Module, symbol: &str) -> String {
+    let mut out = [0u8; 256];
+    // SAFETY: the symbol is exported with the `(u8*, u32) -> u32` signature the
+    // launcher declares, and `out` is a writable 256-byte buffer.
+    let written = unsafe {
+        match loader::resolve::<unsafe extern "C" fn(*mut u8, u32) -> u32>(module, symbol) {
+            Ok(read) => read(out.as_mut_ptr(), out.len() as u32),
+            Err(_) => return String::new(),
+        }
+    };
+    let length = (written as usize).min(out.len());
+    String::from_utf8_lossy(&out[..length]).into_owned()
+}
+
+fn call_i32(module: &loader::Module, symbol: &str) -> Result<i32, String> {
+    // SAFETY: the symbol in each module named `*_self_test` is `extern "C" fn() -> i32`.
+    let function = unsafe { loader::resolve::<unsafe extern "C" fn() -> i32>(module, symbol) }?;
+    // SAFETY: resolved above as a function of exactly this signature.
+    Ok(unsafe { function() })
+}
+
+fn call_f32(module: &loader::Module, symbol: &str) -> Result<f32, String> {
+    // SAFETY: the callers name `physics_last_resting_height`, which is `fn() -> f32`.
+    let function = unsafe { loader::resolve::<unsafe extern "C" fn() -> f32>(module, symbol) }?;
+    // SAFETY: resolved above as a function of exactly this signature.
+    Ok(unsafe { function() })
+}
+
+fn call_u32(module: &loader::Module, symbol: &str) -> Result<u32, String> {
+    // SAFETY: the callers name unsigned integer accessors such as `render_feature_level`.
+    let function = unsafe { loader::resolve::<unsafe extern "C" fn() -> u32>(module, symbol) }?;
+    // SAFETY: resolved above as a function of exactly this signature.
+    Ok(unsafe { function() })
+}
+
+/// Run the physics module's falling-box check and report what it measured.
+///
+/// This is what makes the Jolt link real: the DLL creating a world and stepping
+/// a body proves the native library is present, in the right bitness, and
+/// solving. A broken build is a console line here instead of a crash later.
+fn report_physics() {
+    let Some(module) = load_subsystem("physics.dll", "physics_interface_version") else {
+        return;
+    };
+    let backend = module_text(&module, "physics_backend_name");
+    match call_i32(&module, "physics_self_test") {
+        Ok(0) => {
+            let height = call_f32(&module, "physics_last_resting_height").unwrap_or(f32::NAN);
+            println!("physics.dll: {backend}, self-test ok (box rested at y = {height:.3})");
+        }
+        Ok(code) => {
+            let reason = module_text(&module, "physics_last_error");
+            println!("physics.dll: {backend}, self-test failed ({code}): {reason}");
+        }
+        Err(error) => println!("physics.dll: {error}"),
+    }
+}
+
+/// Create a D3D11 device through the render module and name the adapter.
+///
+/// The engine's own renderer still draws the game; this call proves the separate
+/// backend is loadable and that the machine has a usable device.
+fn report_render() {
+    let Some(module) = load_subsystem("render.dll", "render_interface_version") else {
+        return;
+    };
+    let backend = module_text(&module, "render_backend_name");
+    match call_i32(&module, "render_self_test") {
+        Ok(0) => {
+            let adapter = module_text(&module, "render_adapter_name");
+            let level = call_u32(&module, "render_feature_level").unwrap_or(0);
+            let warp = call_u32(&module, "render_uses_warp").unwrap_or(0) != 0;
+            let mode = if warp { "WARP" } else { "hardware" };
+            println!(
+                "render.dll: {backend} on {adapter} ({mode}), feature level {}.{}",
+                level >> 12,
+                (level >> 8) & 0xf
+            );
+        }
+        Ok(code) => {
+            let reason = module_text(&module, "render_last_error");
+            println!("render.dll: {backend}, self-test failed ({code}): {reason}");
+        }
+        Err(error) => println!("render.dll: {error}"),
+    }
+}
+
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     let options = launch::parse(&args);
@@ -636,6 +929,13 @@ fn main() -> Result<(), String> {
             Err(error) => println!("client.dll: {error}"),
         }
     }
+
+    // The two subsystem DLLs report themselves with a real self test rather than
+    // a version string: physics drops a box onto a floor through Jolt, and render
+    // creates a D3D11 device. Both are optional, so a failure is printed and the
+    // engine's built-in solver and renderer carry on.
+    report_physics();
+    report_render();
 
     let maps = mapfile::available();
     if maps.is_empty() {
@@ -709,6 +1009,11 @@ fn main() -> Result<(), String> {
     let mut weather = engine::render::Weather::default();
     let mut level_time = 0.0f32;
     let mut rain_volume = 0.0f32;
+    // Kept across frames: a weapon counts its fire interval in ticks and tells a
+    // fresh click from a held button by the previous tick's buttons. Both used to
+    // be declared inside the frame loop and so were reset on every frame.
+    let mut weapon_tick: u32 = 0;
+    let mut previous_attack = Buttons::default();
 
     let mut audio = engine::platform::SoundSystem::open();
     if audio.is_none() {
@@ -828,6 +1133,7 @@ fn main() -> Result<(), String> {
         window.set_sensitivity(settings.sensitivity / 100.0);
         config.gravity = settings.gravity;
         config.max_speed = settings.max_speed;
+        config.noclip = world.noclip && phase == Phase::Playing;
         let dt = (1.0 / TICKRATE) * settings.timescale;
         let ticks = clock.advance(raw_elapsed * settings.timescale);
 
@@ -838,13 +1144,25 @@ fn main() -> Result<(), String> {
             let mut c = console.lock().unwrap();
             let mut quit = false;
             for key in &pressed {
+                let was_open = c.is_open();
                 let action = c.handle_key(key.as_console_key(), cvar::matching_names);
                 match action {
                     ConsoleAction::Submit => {
-                        submit = c.take_input();
-                        break;
+                        // Enter has already cleared the input row, so the line comes
+                        // from the console's own hand-off and not from `take_input`.
+                        // Keep reading the remaining keys of this frame instead of
+                        // dropping them.
+                        if let Some(line) = c.take_submitted() {
+                            if submit.is_none() {
+                                submit = Some(line);
+                            }
+                        }
                     }
                     ConsoleAction::Toggle => {
+                        // Escape with the console open only closes the console.
+                        if key.virtual_key == 0x1b && was_open {
+                            continue;
+                        }
                         if key.virtual_key != 0x1b {
                             if c.is_open() && client_link::menu_is_open() {
                                 client_link::menu_close();
@@ -964,8 +1282,13 @@ fn main() -> Result<(), String> {
             );
         }
 
-        let mut weapon_tick: u32 = 0;
-        let mut previous_attack = Buttons::default();
+        if phase == Phase::Playing {
+            for request in sandbox::drain() {
+                world.handle_request(request, &mut state, &angles);
+            }
+        } else if !sandbox::drain().is_empty() {
+            commands::say_error("load a map first; these commands need a running game");
+        }
 
         if !paused {
             for _ in 0..ticks {
@@ -1064,16 +1387,21 @@ fn main() -> Result<(), String> {
                 fps,
                 &format!("{} tris", stats.triangles),
             );
-            draw_fps(
+            draw_status_row(
                 &mut batch,
                 screen,
-                fps,
-                &format!(
-                    "{} | {} | {standing}/{people} standing",
-                    world.weapon_status(),
-                    world.health.round() as i32
-                ),
+                1,
+                &format!("{standing}/{people} standing"),
+                palette::TEXT,
             );
+        }
+        if phase == Phase::Playing && !console_open && !client_link::menu_is_open() {
+            let colour = if world.health < 30.0 {
+                palette::ERROR
+            } else {
+                palette::TEXT
+            };
+            draw_hud_line(&mut batch, screen, 0, 2, &world.vitals(), colour);
         }
         {
             let c = console.lock().unwrap();

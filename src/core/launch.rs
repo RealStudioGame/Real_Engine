@@ -150,13 +150,13 @@ pub fn parse_from(args: &[String], start: usize) -> LaunchOptions {
                 index += 1;
                 continue;
             }
-            options.startup_commands.push(current.take().expect("a command in progress"));
+            options
+                .startup_commands
+                .push(current.take().expect("a command in progress"));
         }
         match arg.to_ascii_lowercase().as_str() {
             "-dev" => options.dev_level = options.dev_level.max(DevLevel::Developer),
-            "-debug" | "-verbose" => {
-                options.dev_level = options.dev_level.max(DevLevel::Verbose)
-            }
+            "-debug" | "-verbose" => options.dev_level = options.dev_level.max(DevLevel::Verbose),
             "-fullscreen" | "-full" => options.fullscreen = true,
             "-windowed" => options.fullscreen = false,
             "-nointro" => options.no_intro = true,
@@ -397,9 +397,15 @@ mod tests {
     fn the_name_does_not_confuse_a_plus_command() {
         // `-name "Alice" +connect localhost`: the name's argument must not be
         // swallowed by the command parser.
-        let options = parse_from(&args(&["game", "-name", "Alice", "+connect", "localhost"]), 1);
+        let options = parse_from(
+            &args(&["game", "-name", "Alice", "+connect", "localhost"]),
+            1,
+        );
         assert_eq!(options.name, "Alice");
-        assert_eq!(options.startup_commands, vec!["connect localhost".to_string()]);
+        assert_eq!(
+            options.startup_commands,
+            vec!["connect localhost".to_string()]
+        );
     }
 
     #[test]

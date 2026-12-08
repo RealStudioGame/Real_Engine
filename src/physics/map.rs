@@ -1,4 +1,4 @@
-﻿//! The `.map` text format and its parser.
+//! The `.map` text format and its parser.
 //!
 //! Valve's `.bsp` is a binary tree with a compiled vertex format and needs a
 //! dedicated editor to produce. A text format keeps a map reviewable in a diff,
@@ -141,7 +141,7 @@ pub struct MapData {
     /// the `.vmt` behind it. Empty for maps whose surfaces already use palette
     /// indices, which is every text format.
     pub material_names: Vec<String>,
-/// Material names the engine does not know, by brush index.
+    /// Material names the engine does not know, by brush index.
     ///
     /// Kept so a save writes back the spelling the author used rather than the debug
     /// index it resolved to. A map with a typo in a material name should still have
@@ -190,9 +190,25 @@ impl MapData {
 /// name maps to the debug material rather than to `default`, so a typo in a map
 /// shows up as something obviously wrong instead of quietly looking right.
 pub const MATERIAL_NAMES: [&str; 18] = [
-    "concrete", "brick", "plaster", "grass", "metal", "gold", "water", "black", "debug",
+    "concrete",
+    "brick",
+    "plaster",
+    "grass",
+    "metal",
+    "gold",
+    "water",
+    "black",
+    "debug",
     // Added after the first nine, whose indices are kept so existing maps still read.
-    "wood", "denim", "tile", "gravel", "rust", "carpet", "panel", "wood_dark", "concrete_dark",
+    "wood",
+    "denim",
+    "tile",
+    "gravel",
+    "rust",
+    "carpet",
+    "panel",
+    "wood_dark",
+    "concrete_dark",
 ];
 
 /// Index for a material name, or `None` when it is not one this engine knows.
@@ -571,7 +587,10 @@ fn keyword(words: &mut Words<'_>, expected: &'static str, line: usize) -> Result
             line,
             directive: format!("expected `{expected}`, found `{word}`"),
         }),
-        None => Err(MapError::MissingValue { line, what: expected }),
+        None => Err(MapError::MissingValue {
+            line,
+            what: expected,
+        }),
     }
 }
 
@@ -626,12 +645,10 @@ fn parse_paren3(words: &mut Words<'_>, line: usize, what: &'static str) -> Resul
 }
 
 fn number(text: &str, line: usize) -> Result<f32, MapError> {
-    let value: f32 = text
-        .parse()
-        .map_err(|_| MapError::BadNumber {
-            line,
-            text: text.to_string(),
-        })?;
+    let value: f32 = text.parse().map_err(|_| MapError::BadNumber {
+        line,
+        text: text.to_string(),
+    })?;
     if !value.is_finite() {
         return Err(MapError::BadNumber {
             line,
@@ -664,9 +681,7 @@ spawn ( 0 0 1 )
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::physics::trace::{
-        CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_TRIGGER, CONTENTS_WATER,
-    };
+    use crate::physics::trace::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_TRIGGER, CONTENTS_WATER};
 
     #[test]
     fn the_demo_map_parses_and_is_usable_as_the_fallback() {
@@ -718,8 +733,9 @@ mod tests {
 
     #[test]
     fn a_brush_carries_its_material_light_and_contents() {
-        let map = parse("brush \"brick\" mins ( 0 0 0 ) maxs ( 16 16 16 ) light 0.25 contents water\n")
-            .unwrap();
+        let map =
+            parse("brush \"brick\" mins ( 0 0 0 ) maxs ( 16 16 16 ) light 0.25 contents water\n")
+                .unwrap();
         let brush = &map.brushes[0];
         assert_eq!(brush.material, 1);
         assert_eq!(brush.light, 0.25);
@@ -813,9 +829,11 @@ mod tests {
         };
         assert!(asked.direction.z < 0.0, "{:?}", asked.direction);
         assert_eq!(map.sun_or_default(SunSettings::new_const()), asked);
-        assert_ne!(map.sun_or_default(SunSettings::new_const()), SunSettings::new_const());
+        assert_ne!(
+            map.sun_or_default(SunSettings::new_const()),
+            SunSettings::new_const()
+        );
     }
-
 
     #[test]
     fn named_contents_are_recognised() {
@@ -824,8 +842,7 @@ mod tests {
             ("trigger", CONTENTS_TRIGGER),
             ("water", CONTENTS_WATER),
         ] {
-            let text =
-                format!("brush \"c\" mins ( 0 0 0 ) maxs ( 1 1 1 ) contents {name}\n");
+            let text = format!("brush \"c\" mins ( 0 0 0 ) maxs ( 1 1 1 ) contents {name}\n");
             let map = parse(&text).unwrap();
             assert_eq!(map.brushes[0].contents, expected, "{name}");
         }
@@ -835,8 +852,7 @@ mod tests {
     fn an_unknown_contents_name_falls_back_to_solid_rather_than_nothing() {
         // Falling back to "solid" means a typo makes the map harder to walk
         // through, not walk straight through it.
-        let map =
-            parse("brush \"c\" mins ( 0 0 0 ) maxs ( 1 1 1 ) contents lavaaa\n").unwrap();
+        let map = parse("brush \"c\" mins ( 0 0 0 ) maxs ( 1 1 1 ) contents lavaaa\n").unwrap();
         assert_eq!(map.brushes[0].contents, CONTENTS_SOLID);
     }
 
@@ -897,13 +913,19 @@ mod tests {
     #[test]
     fn an_unknown_brush_option_is_rejected() {
         let err = parse("brush \"c\" mins ( 0 0 0 ) maxs ( 1 1 1 ) shiny yes\n").unwrap_err();
-        assert!(matches!(err, MapError::UnknownDirective { line: 1, .. }), "{err}");
+        assert!(
+            matches!(err, MapError::UnknownDirective { line: 1, .. }),
+            "{err}"
+        );
     }
 
     #[test]
     fn an_unknown_light_option_is_rejected() {
         let err = parse("light ( 0 0 0 ) sparkle 3\n").unwrap_err();
-        assert!(matches!(err, MapError::UnknownDirective { line: 1, .. }), "{err}");
+        assert!(
+            matches!(err, MapError::UnknownDirective { line: 1, .. }),
+            "{err}"
+        );
     }
 
     #[test]
@@ -922,7 +944,10 @@ mod tests {
     #[test]
     fn a_missing_coordinate_is_reported() {
         let err = parse("spawn ( 0 0 )\n").unwrap_err();
-        assert!(matches!(err, MapError::MissingValue { line: 1, .. }), "{err}");
+        assert!(
+            matches!(err, MapError::MissingValue { line: 1, .. }),
+            "{err}"
+        );
     }
 
     #[test]
@@ -971,4 +996,3 @@ mod tests {
         assert_eq!(err.to_string(), "line 2: `x` is not a number");
     }
 }
-

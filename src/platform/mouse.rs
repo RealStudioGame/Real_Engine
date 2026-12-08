@@ -13,8 +13,8 @@
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
 use windows::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect, SetCursor};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
 
 /// Largest single-frame movement that can be read, in pixels.
 ///
@@ -193,7 +193,7 @@ mod tests {
         assert!(centre_of_client(HWND(std::ptr::null_mut())).is_none());
     }
 
-#[test]
+    #[test]
     fn a_released_lock_polls_nothing() {
         let mut lock = CursorLock {
             hwnd: HWND(std::ptr::null_mut()),

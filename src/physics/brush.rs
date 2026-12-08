@@ -8,6 +8,13 @@
 use crate::math::{Aabb, Vec3};
 use crate::physics::trace::{blocks_player, Contents};
 
+/// One outward-facing half-space plane of a convex Source BSP brush.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrushPlane {
+    pub normal: Vec3,
+    pub dist: f32,
+}
+
 /// A solid volume in the world.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Brush {
@@ -21,6 +28,8 @@ pub struct Brush {
     pub entity: Option<u16>,
     /// Surface light level, 0..1.
     pub light: f32,
+    /// Exact convex collision planes for compiled Source BSP brushes. Empty for AABBs.
+    pub collision_planes: Vec<BrushPlane>,
 }
 
 impl Brush {
@@ -31,6 +40,7 @@ impl Brush {
             material: 0,
             entity: None,
             light: 1.0,
+            collision_planes: Vec::new(),
         }
     }
 
@@ -40,6 +50,12 @@ impl Brush {
 
     pub fn with_material(mut self, material: u16) -> Self {
         self.material = material;
+        self
+    }
+
+    /// Attach the original convex planes from a compiled Source BSP brush.
+    pub fn with_collision_planes(mut self, planes: Vec<BrushPlane>) -> Self {
+        self.collision_planes = planes;
         self
     }
 
@@ -241,7 +257,10 @@ mod tests {
         )];
         let bp = BroadPhase::build(&brushes);
         let mut hits = Vec::new();
-        bp.query(&Aabb::new(Vec3::splat(-32.0), Vec3::splat(288.0)), &mut hits);
+        bp.query(
+            &Aabb::new(Vec3::splat(-32.0), Vec3::splat(288.0)),
+            &mut hits,
+        );
         assert_eq!(hits, vec![0]);
     }
 

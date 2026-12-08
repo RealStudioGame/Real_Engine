@@ -1,4 +1,4 @@
-﻿//! Reading a rendered frame back and judging it by numbers.
+//! Reading a rendered frame back and judging it by numbers.
 //!
 //! "The picture looks too dark" is not a bug report a renderer can be fixed against,
 //! because "too dark" is a judgement and the numbers behind it are not visible. This
@@ -83,9 +83,8 @@ impl FrameImage {
             }
             // 5 bits per channel: near enough to 32k colours that a real scene keeps
             // almost all of them, few enough that a flat wash is obvious.
-            colours.insert(
-                ((r as usize >> 3) << 10) | ((g as usize >> 3) << 5) | (b as usize >> 3),
-            );
+            colours
+                .insert(((r as usize >> 3) << 10) | ((g as usize >> 3) << 5) | (b as usize >> 3));
         }
 
         if lumas.is_empty() {
@@ -113,12 +112,12 @@ impl FrameImage {
     }
 
     /// Whether this frame is inside the range a person can actually look at.
-///
-/// Deliberately about brightness and clipping only. Whether a frame *should* be flat is
-/// not a rendering fault - a wall filling the screen is two colours and is perfectly
-/// correct - so [`Self::looks_flat`] is reported separately rather than folded in here.
-/// What this asks is whether the frame is broken, not whether it is interesting.
-pub fn is_readable(&self) -> bool {
+    ///
+    /// Deliberately about brightness and clipping only. Whether a frame *should* be flat is
+    /// not a rendering fault - a wall filling the screen is two colours and is perfectly
+    /// correct - so [`Self::looks_flat`] is reported separately rather than folded in here.
+    /// What this asks is whether the frame is broken, not whether it is interesting.
+    pub fn is_readable(&self) -> bool {
         let stats = self.stats();
         stats.mean >= DARKEST_ACCEPTABLE_MEAN
             && stats.mean <= BRIGHTEST_ACCEPTABLE_MEAN
@@ -329,8 +328,14 @@ mod tests {
         let stats = image.stats();
         assert!((stats.mean - 120.0 / 255.0).abs() < 0.01);
         assert!(stats.distinct < MIN_DISTINCT, "{stats:?}");
-        assert!(image.looks_flat(), "a flat frame should be reported as flat");
-        assert!(image.is_readable(), "brightness is fine; it is the content that is not");
+        assert!(
+            image.looks_flat(),
+            "a flat frame should be reported as flat"
+        );
+        assert!(
+            image.is_readable(),
+            "brightness is fine; it is the content that is not"
+        );
     }
 
     #[test]
@@ -429,8 +434,16 @@ mod tests {
             13,
             "the header is 13 bytes"
         );
-        assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()), 2, "width");
-        assert_eq!(u32::from_be_bytes(bytes[20..24].try_into().unwrap()), 2, "height");
+        assert_eq!(
+            u32::from_be_bytes(bytes[16..20].try_into().unwrap()),
+            2,
+            "width"
+        );
+        assert_eq!(
+            u32::from_be_bytes(bytes[20..24].try_into().unwrap()),
+            2,
+            "height"
+        );
         // 8 bit, truecolour RGB, deflate, adaptive filtering, no interlace.
         assert_eq!(&bytes[24..29], &[8, 2, 0, 0, 0], "pixel format");
 
@@ -439,7 +452,11 @@ mod tests {
             bytes.windows(4).any(|w| w == b"IDAT"),
             "no image data chunk"
         );
-        assert_eq!(&bytes[bytes.len() - 8..bytes.len() - 4], b"IEND", "last chunk");
+        assert_eq!(
+            &bytes[bytes.len() - 8..bytes.len() - 4],
+            b"IEND",
+            "last chunk"
+        );
         std::fs::remove_file(&path).ok();
     }
 
@@ -463,7 +480,11 @@ mod tests {
         assert_eq!(&stream[0..2], &[0x78, 0x01], "zlib header");
         // One stored block: a final flag, the length, its complement, the data.
         assert_eq!(stream[2], 1, "one final stored block");
-        assert_eq!(u16::from_le_bytes(stream[3..5].try_into().unwrap()), 5, "length");
+        assert_eq!(
+            u16::from_le_bytes(stream[3..5].try_into().unwrap()),
+            5,
+            "length"
+        );
         assert_eq!(
             u16::from_le_bytes(stream[5..7].try_into().unwrap()),
             !5u16,
@@ -481,7 +502,11 @@ mod tests {
         let stream = zlib_stored(&data);
         // Four blocks: three full and one with the remainder.
         let blocks = stream.windows(5).filter(|w| w[1] == 0 && w[2] == 0).count();
-        assert!(blocks >= 4, "{blocks} block headers in {} bytes", stream.len());
+        assert!(
+            blocks >= 4,
+            "{blocks} block headers in {} bytes",
+            stream.len()
+        );
         assert_eq!(stream.len(), 2 + 200_000 + 4 * 5 + 4, "header and footer");
     }
 }

@@ -34,8 +34,8 @@ use crate::math::{Aabb, Vec3};
 use crate::physics::brush::Brush;
 use crate::physics::map::{MapData, MapLight, MapVertex, SunSettings};
 use crate::physics::trace::{
-    Contents, CONTENTS_EMPTY, CONTENTS_GRATE, CONTENTS_PLAYERCLIP, CONTENTS_SLIME,
-    CONTENTS_SOLID, CONTENTS_WATER, CONTENTS_WINDOW,
+    Contents, CONTENTS_EMPTY, CONTENTS_GRATE, CONTENTS_PLAYERCLIP, CONTENTS_SLIME, CONTENTS_SOLID,
+    CONTENTS_WATER, CONTENTS_WINDOW,
 };
 
 /// The four bytes at the start of a Valve-compiled map: `V`, `B`, `S`, `P`.
@@ -63,6 +63,7 @@ mod lump {
     pub const MODELS: usize = 14;
     pub const BRUSHES: usize = 18;
     pub const BRUSHSIDES: usize = 19;
+    pub const PAKFILE: usize = 40;
     pub const TEXDATA_STRING_DATA: usize = 43;
     pub const TEXDATA_STRING_TABLE: usize = 44;
     pub const FACES_HDR: usize = 58;
@@ -81,9 +82,19 @@ pub enum VbspError {
     /// A version this build does not know.
     Version { found: i32 },
     /// A lump points outside the file.
-    BadLump { index: usize, offset: usize, length: usize },
+    BadLump {
+        index: usize,
+        offset: usize,
+        length: usize,
+    },
     /// A lump is too short for the record it claims to hold.
-    TruncatedLump { index: usize, needed: usize, had: usize },
+    TruncatedLump {
+        index: usize,
+        needed: usize,
+        had: usize,
+    },
+    /// A Source LZMA-compressed lump could not be decoded.
+    Decompression { index: usize, reason: String },
     /// The file has no world geometry at all.
     NoGeometry,
     /// The entity text is broken enough that the spawn point cannot be trusted.
@@ -100,7 +111,11 @@ impl std::fmt::Display for VbspError {
             VbspError::Version { found } => {
                 write!(f, ".bsp version {found}; this build reads 19 to 21")
             }
-            VbspError::BadLump { index, offset, length } => write!(
+            VbspError::BadLump {
+                index,
+                offset,
+                length,
+            } => write!(
                 f,
                 ".bsp lump {index} points outside the file (offset {offset}, length {length})"
             ),
@@ -108,6 +123,9 @@ impl std::fmt::Display for VbspError {
                 f,
                 ".bsp lump {index} ends early: needed {needed} bytes, had {had}"
             ),
+            VbspError::Decompression { index, reason } => {
+                write!(f, ".bsp lump {index} LZMA decompression failed: {reason}")
+            }
             VbspError::NoGeometry => write!(f, "the .bsp has no faces to draw"),
             VbspError::BadEntities(error) => write!(f, "the .bsp entity lump: {error}"),
         }
@@ -121,6 +139,8 @@ impl std::error::Error for VbspError {}
 struct Lump {
     offset: usize,
     length: usize,
+    /// Source stores the uncompressed byte count here for LZMA-compressed lumps.
+    four_cc: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -146,6 +166,7 @@ struct RawFace {
 #[derive(Clone, Copy, Debug, Default)]
 struct RawTexInfo {
     texture_vecs: [[f32; 4]; 2],
+    flags: i32,
     texdata: i32,
 }
 
@@ -174,6 +195,77 @@ struct RawBrushSide {
     planenum: u16,
 }
 
+static EMBEDDED_MATERIALS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>,
+> = std::sync::OnceLock::new();
+
+fn embedded_materials() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>> {
+    EMBEDDED_MATERIALS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Read a map-packed VMT/VTF, if the active BSP contains it in its pakfile lump.
+pub fn embedded_material_file(relative: &str) -> Option<Vec<u8>> {
+    let key = relative
+        .replace('\\', "/")
+        .trim_start_matches('/')
+        .to_ascii_lowercase();
+    embedded_materials().lock().ok()?.get(&key).cloned()
+}
+
+/// Clear map-local resources before a different map is resolved.
+pub fn clear_embedded_materials() {
+    if let Ok(mut current) = embedded_materials().lock() {
+        current.clear();
+    }
+}
+
+fn mount_embedded_materials(pakfile: &[u8]) {
+    const MAX_FILES: usize = 20_000;
+    const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+    const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+    let mut found = std::collections::HashMap::new();
+    let mut total = 0u64;
+    if pakfile.starts_with(b"PK\x03\x04") {
+        if let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(pakfile)) {
+            let count = archive.len().min(MAX_FILES);
+            for index in 0..count {
+                let Ok(mut file) = archive.by_index(index) else {
+                    continue;
+                };
+                let name = file.name().replace('\\', "/");
+                let lower = name.to_ascii_lowercase();
+                let safe_path = lower.starts_with("materials/")
+                    && !lower.contains(':')
+                    && !lower
+                        .split('/')
+                        .any(|part| part.is_empty() || part == "." || part == "..");
+                if !safe_path
+                    || !(lower.ends_with(".vmt") || lower.ends_with(".vtf"))
+                    || file.size() > MAX_FILE_BYTES
+                    || total.saturating_add(file.size()) > MAX_TOTAL_BYTES
+                {
+                    continue;
+                }
+                let declared_size = file.size();
+                let mut bytes = Vec::with_capacity(declared_size as usize);
+                // Bound the actual decompressed stream too; ZIP headers are
+                // untrusted and must not be allowed to overrun their declared size.
+                let mut bounded = std::io::Read::take(&mut file, MAX_FILE_BYTES + 1);
+                if std::io::Read::read_to_end(&mut bounded, &mut bytes).is_ok()
+                    && bytes.len() as u64 == declared_size
+                    && bytes.len() as u64 <= MAX_FILE_BYTES
+                {
+                    total += bytes.len() as u64;
+                    found.insert(lower, bytes);
+                }
+            }
+        }
+    }
+    if let Ok(mut current) = embedded_materials().lock() {
+        *current = found;
+    }
+}
+
 /// Read a Valve-compiled `.bsp` into this engine's map data.
 pub fn read(bytes: &[u8]) -> Result<MapData, VbspError> {
     if bytes.len() < HEADER_BYTES {
@@ -195,36 +287,46 @@ pub fn read(bytes: &[u8]) -> Result<MapData, VbspError> {
         let at = 8 + index * LUMP_BYTES;
         let offset = i32_at(bytes, at)?;
         let length = i32_at(bytes, at + 4)?;
+        let four_cc = u32_at(bytes, at + 12).unwrap_or(0);
         if offset < 0 || length < 0 {
             continue;
         }
         let (offset, length) = (offset as usize, length as usize);
         let end = offset.checked_add(length).unwrap_or(usize::MAX);
         if length > 0 && (offset >= bytes.len() || end > bytes.len()) {
-            return Err(VbspError::BadLump { index, offset, length });
+            return Err(VbspError::BadLump {
+                index,
+                offset,
+                length,
+            });
         }
-        *slot = Lump { offset, length };
+        *slot = Lump {
+            offset,
+            length,
+            four_cc,
+        };
     }
 
-    let planes = read_planes(lump_bytes(bytes, lumps[lump::PLANES], lump::PLANES)?)?;
-    let vertices = read_vertices(lump_bytes(bytes, lumps[lump::VERTICES], lump::VERTICES)?)?;
-    let edges = read_edges(lump_bytes(bytes, lumps[lump::EDGES], lump::EDGES)?)?;
-    let surfedges = read_i32s(lump_bytes(bytes, lumps[lump::SURFEDGES], lump::SURFEDGES)?)?;
-    let texinfos = read_texinfos(lump_bytes(bytes, lumps[lump::TEXINFO], lump::TEXINFO)?)?;
-    let texdatas = read_texdatas(lump_bytes(bytes, lumps[lump::TEXDATA], lump::TEXDATA)?)?;
-    let models = read_models(lump_bytes(bytes, lumps[lump::MODELS], lump::MODELS)?)?;
-    let brushes = read_brushes(lump_bytes(bytes, lumps[lump::BRUSHES], lump::BRUSHES)?)?;
-    let brush_sides = read_brush_sides(lump_bytes(
+    let pakfile = lump_bytes(bytes, lumps[lump::PAKFILE], lump::PAKFILE)?;
+
+    let planes = read_planes(&lump_bytes(bytes, lumps[lump::PLANES], lump::PLANES)?)?;
+    let vertices = read_vertices(&lump_bytes(bytes, lumps[lump::VERTICES], lump::VERTICES)?)?;
+    let edges = read_edges(&lump_bytes(bytes, lumps[lump::EDGES], lump::EDGES)?)?;
+    let surfedges = read_i32s(&lump_bytes(bytes, lumps[lump::SURFEDGES], lump::SURFEDGES)?)?;
+    let texinfos = read_texinfos(&lump_bytes(bytes, lumps[lump::TEXINFO], lump::TEXINFO)?)?;
+    let texdatas = read_texdatas(&lump_bytes(bytes, lumps[lump::TEXDATA], lump::TEXDATA)?)?;
+    let models = read_models(&lump_bytes(bytes, lumps[lump::MODELS], lump::MODELS)?)?;
+    let brushes = read_brushes(&lump_bytes(bytes, lumps[lump::BRUSHES], lump::BRUSHES)?)?;
+    let brush_sides = read_brush_sides(&lump_bytes(
         bytes,
         lumps[lump::BRUSHSIDES],
         lump::BRUSHSIDES,
     )?)?;
 
-    let mut faces = read_faces(lump_bytes(bytes, lumps[lump::FACES], lump::FACES)?)?;
-    if faces.is_empty() {
-        // Some HDR maps move the real face list to the alternate lump. Reading
-        // it when the primary one is empty is cheaper than refusing the map.
-        faces = read_faces(lump_bytes(bytes, lumps[lump::FACES_HDR], lump::FACES_HDR)?)?;
+    let mut faces = read_faces(&lump_bytes(bytes, lumps[lump::FACES], lump::FACES)?)?;
+    let hdr_faces = read_faces(&lump_bytes(bytes, lumps[lump::FACES_HDR], lump::FACES_HDR)?)?;
+    if !hdr_faces.is_empty() {
+        faces = hdr_faces;
     }
     if faces.is_empty() {
         return Err(VbspError::NoGeometry);
@@ -235,14 +337,17 @@ pub fn read(bytes: &[u8]) -> Result<MapData, VbspError> {
         lumps[lump::TEXDATA_STRING_DATA],
         lump::TEXDATA_STRING_DATA,
     )?;
-    let string_table = read_i32s(lump_bytes(
+    let string_table = read_i32s(&lump_bytes(
         bytes,
         lumps[lump::TEXDATA_STRING_TABLE],
         lump::TEXDATA_STRING_TABLE,
     )?)?;
 
-    let names = texdata_names(&texdatas, string_data, &string_table);
-    let mut slots: [Option<String>; 18] = Default::default();
+    let names = texdata_names(&texdatas, &string_data, &string_table);
+    let mut slots: [Option<String>; crate::render::texture::MATERIAL_COUNT] =
+        std::array::from_fn(|_| None);
+    let missing_slot = crate::physics::map::material_index("debug").unwrap_or(8) as usize;
+    slots[missing_slot] = Some(crate::render::texture::MISSING_MATERIAL_NAME.to_string());
     let mut slot_for_texdata = vec![0u16; texdatas.len()];
     for (index, name) in names.iter().enumerate() {
         slot_for_texdata[index] = material_slot(name, &mut slots);
@@ -262,17 +367,32 @@ pub fn read(bytes: &[u8]) -> Result<MapData, VbspError> {
             Some(texinfo) => texinfo,
             None => continue,
         };
+        // SURF_SKY2D, SURF_SKY, SURF_TRIGGER, SURF_NODRAW and SURF_SKIP
+        // are not ordinary world albedo faces. Drawing them as flat materials
+        // is the source of many grey/blocked-looking surfaces in Source maps.
+        const SURF_NOT_DRAWN: i32 = 0x0002 | 0x0004 | 0x0040 | 0x0080 | 0x0200;
+        if texinfo.flags & SURF_NOT_DRAWN != 0 {
+            continue;
+        }
         let texdata_index = usize::try_from(texinfo.texdata).unwrap_or(usize::MAX);
         let slot = slot_for_texdata
             .get(texdata_index)
             .copied()
-            .unwrap_or(0);
+            .unwrap_or(missing_slot as u16);
         let (uv_scale_u, uv_scale_v) = texdatas
             .get(texdata_index)
             .map(|data| {
                 (
-                    if data.width > 0 { 1.0 / data.width as f32 } else { 1.0 / 128.0 },
-                    if data.height > 0 { 1.0 / data.height as f32 } else { 1.0 / 128.0 },
+                    if data.width > 0 {
+                        1.0 / data.width as f32
+                    } else {
+                        1.0 / 128.0
+                    },
+                    if data.height > 0 {
+                        1.0 / data.height as f32
+                    } else {
+                        1.0 / 128.0
+                    },
                 )
             })
             .unwrap_or((1.0 / 128.0, 1.0 / 128.0));
@@ -328,11 +448,19 @@ pub fn read(bytes: &[u8]) -> Result<MapData, VbspError> {
     // still has a floor to stand on instead of an empty collision world.
     if collision.is_empty() {
         if let Some(model) = models.first() {
-            if model.maxs.x > model.mins.x && model.maxs.y > model.mins.y && model.maxs.z > model.mins.z {
-                collision.push(Brush::new(Aabb::new(model.mins, model.maxs), CONTENTS_SOLID));
+            if model.maxs.x > model.mins.x
+                && model.maxs.y > model.mins.y
+                && model.maxs.z > model.mins.z
+            {
+                collision.push(Brush::new(
+                    Aabb::new(model.mins, model.maxs),
+                    CONTENTS_SOLID,
+                ));
             }
         }
     }
+
+    mount_embedded_materials(&pakfile);
 
     Ok(MapData {
         spawn,
@@ -349,14 +477,111 @@ pub fn read(bytes: &[u8]) -> Result<MapData, VbspError> {
 }
 
 /// The bytes of one lump, or an error naming it when the table lied.
-fn lump_bytes<'a>(bytes: &'a [u8], lump: Lump, index: usize) -> Result<&'a [u8], VbspError> {
+fn lump_bytes(bytes: &[u8], lump: Lump, index: usize) -> Result<Vec<u8>, VbspError> {
     if lump.length == 0 {
-        return Ok(&[]);
+        return Ok(Vec::new());
     }
-    let end = lump.offset + lump.length;
-    bytes
-        .get(lump.offset..end)
-        .ok_or(VbspError::BadLump { index, offset: lump.offset, length: lump.length })
+    let end = lump
+        .offset
+        .checked_add(lump.length)
+        .ok_or(VbspError::BadLump {
+            index,
+            offset: lump.offset,
+            length: lump.length,
+        })?;
+    let data = bytes.get(lump.offset..end).ok_or(VbspError::BadLump {
+        index,
+        offset: lump.offset,
+        length: lump.length,
+    })?;
+
+    if data.get(..4) != Some(b"LZMA") {
+        if lump.four_cc != 0 {
+            return Err(VbspError::Decompression {
+                index,
+                reason: "fourCC marks this lump compressed, but its header is not LZMA".to_string(),
+            });
+        }
+        return Ok(data.to_vec());
+    }
+
+    if data.len() < 17 {
+        return Err(VbspError::Decompression {
+            index,
+            reason: "compressed lump is shorter than its 17-byte header".to_string(),
+        });
+    }
+    let expected = u32_at(data, 4).ok_or(VbspError::Decompression {
+        index,
+        reason: "missing uncompressed length".to_string(),
+    })? as usize;
+    let compressed = u32_at(data, 8).ok_or(VbspError::Decompression {
+        index,
+        reason: "missing compressed length".to_string(),
+    })? as usize;
+    const MAX_DECOMPRESSED_LUMP: usize = 512 * 1024 * 1024;
+    if expected == 0 || expected > MAX_DECOMPRESSED_LUMP {
+        return Err(VbspError::Decompression {
+            index,
+            reason: format!("uncompressed size {expected} is invalid or exceeds the safety limit"),
+        });
+    }
+    if lump.four_cc != 0 && lump.four_cc as usize != expected {
+        return Err(VbspError::Decompression {
+            index,
+            reason: format!(
+                "header size {expected} does not match lump table size {}",
+                lump.four_cc
+            ),
+        });
+    }
+    let compressed_end = 17usize
+        .checked_add(compressed)
+        .ok_or(VbspError::Decompression {
+            index,
+            reason: "compressed length overflow".to_string(),
+        })?;
+    let payload = data
+        .get(12..compressed_end)
+        .ok_or(VbspError::Decompression {
+            index,
+            reason: "compressed payload is truncated".to_string(),
+        })?;
+    if payload.len() < 5 {
+        return Err(VbspError::Decompression {
+            index,
+            reason: "LZMA properties are missing".to_string(),
+        });
+    }
+
+    // Source's LZMA lump header stores the five LZMA properties and payload,
+    // while lzma-rs consumes the standard 13-byte LZMA-Alone header. Rebuild
+    // that header from Source's uncompressed byte count before decoding.
+    let mut stream = Vec::with_capacity(payload.len() + 8);
+    stream.extend_from_slice(&payload[..5]);
+    stream.extend_from_slice(&(expected as u64).to_le_bytes());
+    stream.extend_from_slice(&payload[5..]);
+    let mut decoded = Vec::with_capacity(expected);
+    let options = lzma_rs::decompress::Options {
+        memlimit: Some(MAX_DECOMPRESSED_LUMP),
+        ..Default::default()
+    };
+    lzma_rs::lzma_decompress_with_options(
+        &mut std::io::Cursor::new(stream),
+        &mut decoded,
+        &options,
+    )
+    .map_err(|error| VbspError::Decompression {
+        index,
+        reason: error.to_string(),
+    })?;
+    if decoded.len() != expected {
+        return Err(VbspError::Decompression {
+            index,
+            reason: format!("decoded {} bytes, expected {expected}", decoded.len()),
+        });
+    }
+    Ok(decoded)
 }
 
 fn read_planes(bytes: &[u8]) -> Result<Vec<RawPlane>, VbspError> {
@@ -364,11 +589,7 @@ fn read_planes(bytes: &[u8]) -> Result<Vec<RawPlane>, VbspError> {
     let mut planes = Vec::with_capacity(bytes.len() / SIZE);
     for record in bytes.chunks_exact(SIZE) {
         planes.push(RawPlane {
-            normal: Vec3::new(
-                f32_at(record, 0)?,
-                f32_at(record, 4)?,
-                f32_at(record, 8)?,
-            ),
+            normal: Vec3::new(f32_at(record, 0)?, f32_at(record, 4)?, f32_at(record, 8)?),
             dist: f32_at(record, 12)?,
         });
     }
@@ -441,6 +662,7 @@ fn read_texinfos(bytes: &[u8]) -> Result<Vec<RawTexInfo>, VbspError> {
                     f32_at(record, 28)?,
                 ],
             ],
+            flags: i32_at(record, 64)?,
             texdata: i32_at(record, 68)?,
         });
     }
@@ -461,15 +683,11 @@ fn read_texdatas(bytes: &[u8]) -> Result<Vec<RawTexData>, VbspError> {
 }
 
 fn read_models(bytes: &[u8]) -> Result<Vec<RawModel>, VbspError> {
-    const SIZE: usize = 64;
+    const SIZE: usize = 48;
     let mut models = Vec::with_capacity(bytes.len() / SIZE);
     for record in bytes.chunks_exact(SIZE) {
         models.push(RawModel {
-            mins: Vec3::new(
-                f32_at(record, 0)?,
-                f32_at(record, 4)?,
-                f32_at(record, 8)?,
-            ),
+            mins: Vec3::new(f32_at(record, 0)?, f32_at(record, 4)?, f32_at(record, 8)?),
             maxs: Vec3::new(
                 f32_at(record, 12)?,
                 f32_at(record, 16)?,
@@ -516,7 +734,10 @@ fn texdata_names(data: &[RawTexData], string_data: &[u8], table: &[i32]) -> Vec<
                 return String::new();
             };
             let rest = string_data.get(offset..).unwrap_or(&[]);
-            let end = rest.iter().position(|byte| *byte == 0).unwrap_or(rest.len());
+            let end = rest
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(rest.len());
             String::from_utf8_lossy(&rest[..end]).into_owned()
         })
         .collect()
@@ -529,7 +750,7 @@ fn texdata_names(data: &[RawTexData], string_data: &[u8], table: &[i32]) -> Vec<
 /// lands on a sensible procedural surface even before its `.vmt` is found. The
 /// original spelling is kept in the slot so the texture loader can still look up
 /// the real asset.
-fn material_slot(name: &str, assigned: &mut [Option<String>; 18]) -> u16 {
+fn material_slot(name: &str, assigned: &mut [Option<String>]) -> u16 {
     const KEYS: [(&str, u16); 18] = [
         ("concrete_dark", 17),
         ("concrete", 0),
@@ -550,62 +771,52 @@ fn material_slot(name: &str, assigned: &mut [Option<String>; 18]) -> u16 {
         ("panel", 15),
         ("debug", 8),
     ];
-    let lower = name.to_ascii_lowercase();
-    // The same material named twice gets the same slot, or a map with repeated
-    // texdata entries would waste the palette on duplicates.
-    if let Some((slot, _)) = assigned
-        .iter()
-        .enumerate()
-        .find(|(_, entry)| entry.as_deref() == Some(name))
+    let missing_slot = crate::physics::map::material_index("debug").unwrap_or(8) as usize;
+    if name.trim().is_empty()
+        || name.eq_ignore_ascii_case(crate::render::texture::MISSING_MATERIAL_NAME)
     {
+        return missing_slot as u16;
+    }
+    if let Some((slot, _)) = assigned.iter().enumerate().find(|(_, entry)| {
+        entry
+            .as_deref()
+            .is_some_and(|old| old.eq_ignore_ascii_case(name))
+    }) {
         return slot as u16;
     }
+    let lower = name.to_ascii_lowercase();
     for (key, slot) in KEYS {
-        if lower.contains(key) {
-            let slot = slot as usize;
-            if assigned[slot].is_none() {
-                assigned[slot] = Some(name.to_string());
-                return slot as u16;
-            }
-            if assigned[slot].as_deref() == Some(name) {
-                return slot as u16;
-            }
-            // The family already has a texture. If there is a free slot, give
-            // this variant its own so a map with several concrete floors still
-            // shows several floors; the family slot is the fallback once the
-            // renderer's eighteen slots are full.
-            if let Some((free, entry)) = assigned.iter_mut().enumerate().find(|(_, e)| e.is_none()) {
-                *entry = Some(name.to_string());
-                return free as u16;
-            }
+        if !lower.contains(key) {
+            continue;
+        }
+        let slot = slot as usize;
+        if key == "debug" {
+            return missing_slot as u16;
+        }
+        if assigned[slot].is_none() {
+            assigned[slot] = Some(name.to_string());
             return slot as u16;
         }
-    }
-    // No family in the name: take the first free slot. A map with fewer than
-    // eighteen distinct materials then gives each one its own texture, which is
-    // the common case for a small level.
-    for (slot, entry) in assigned.iter_mut().enumerate() {
-        if entry.is_none() {
+        if let Some((free, entry)) = assigned
+            .iter_mut()
+            .enumerate()
+            .find(|(_, entry)| entry.is_none())
+        {
             *entry = Some(name.to_string());
-            return slot as u16;
+            return free as u16;
         }
+        return missing_slot as u16;
     }
-    // More than eighteen distinct materials: share a slot by hash rather than
-    // turning everything into the debug surface.
-    let hash = fnv1a(name.as_bytes()) as usize % assigned.len();
-    if assigned[hash].is_none() {
-        assigned[hash] = Some(name.to_string());
+    if let Some((free, entry)) = assigned
+        .iter_mut()
+        .enumerate()
+        .find(|(_, entry)| entry.is_none())
+    {
+        *entry = Some(name.to_string());
+        return free as u16;
     }
-    hash as u16
-}
-
-fn fnv1a(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for byte in bytes {
-        hash ^= *byte as u64;
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
+    // Use all non-reserved slices before assigning the explicit missing checker.
+    missing_slot as u16
 }
 
 fn plane_normal(plane: Option<&RawPlane>, side: u8) -> Vec3 {
@@ -622,11 +833,7 @@ fn texture_coord(point: Vec3, vec: [f32; 4]) -> f32 {
 }
 
 /// Bounding boxes for the brush list, which is the collision world.
-fn brush_bounds(
-    brushes: &[RawBrush],
-    sides: &[RawBrushSide],
-    planes: &[RawPlane],
-) -> Vec<Brush> {
+fn brush_bounds(brushes: &[RawBrush], sides: &[RawBrushSide], planes: &[RawPlane]) -> Vec<Brush> {
     let mut out = Vec::new();
     for brush in brushes {
         let first = brush.firstside.max(0) as usize;
@@ -647,7 +854,14 @@ fn brush_bounds(
         if contents == CONTENTS_EMPTY {
             continue;
         }
-        out.push(Brush::new(bounds, contents));
+        let collision_planes = brush_planes
+            .iter()
+            .map(|(normal, dist)| crate::physics::brush::BrushPlane {
+                normal: *normal,
+                dist: *dist,
+            })
+            .collect();
+        out.push(Brush::new(bounds, contents).with_collision_planes(collision_planes));
     }
     out
 }
@@ -722,7 +936,10 @@ fn contents_from_source(contents: i32) -> Contents {
 /// The entity lump, parsed into one key list per entity.
 fn entities(bytes: &[u8], lump: Lump) -> Result<Vec<keyvalues::Block>, VbspError> {
     let data = lump_bytes(bytes, lump, lump::ENTITIES)?;
-    let end = data.iter().position(|byte| *byte == 0).unwrap_or(data.len());
+    let end = data
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(data.len());
     let text = std::str::from_utf8(&data[..end]).map_err(|_| {
         // Entity text is ASCII in practice; a non-UTF-8 byte is a broken file,
         // not a reason to hand back a map with no spawn. Replacing it keeps the
@@ -785,9 +1002,11 @@ fn point_lights(entities: &[keyvalues::Block]) -> Vec<MapLight> {
 }
 
 fn sun_settings(entities: &[keyvalues::Block]) -> Option<SunSettings> {
-    let entity = entities
-        .iter()
-        .find(|entity| entity.get("classname").is_some_and(|name| name.eq_ignore_ascii_case("light_environment")))?;
+    let entity = entities.iter().find(|entity| {
+        entity
+            .get("classname")
+            .is_some_and(|name| name.eq_ignore_ascii_case("light_environment"))
+    })?;
     let mut sun = SunSettings::new_const();
 
     let raw = entity
@@ -862,21 +1081,30 @@ fn light_values(entity: &keyvalues::Block) -> (Vec3, f32) {
     } else {
         Vec3::ONE
     };
-    let brightness = numbers.get(3).copied().filter(|value| *value > 0.0).unwrap_or(200.0);
+    let brightness = numbers
+        .get(3)
+        .copied()
+        .filter(|value| *value > 0.0)
+        .unwrap_or(200.0);
     (color, brightness)
 }
 
 fn u8_at(bytes: &[u8], at: usize) -> Result<u8, VbspError> {
-    bytes
-        .get(at)
-        .copied()
-        .ok_or(VbspError::TruncatedLump { index: 0, needed: at + 1, had: bytes.len() })
+    bytes.get(at).copied().ok_or(VbspError::TruncatedLump {
+        index: 0,
+        needed: at + 1,
+        had: bytes.len(),
+    })
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> Result<u16, VbspError> {
     let rest = bytes
         .get(at..at.saturating_add(2))
-        .ok_or(VbspError::TruncatedLump { index: 0, needed: at + 2, had: bytes.len() })?;
+        .ok_or(VbspError::TruncatedLump {
+            index: 0,
+            needed: at + 2,
+            had: bytes.len(),
+        })?;
     Ok(u16::from_le_bytes([rest[0], rest[1]]))
 }
 
@@ -884,10 +1112,20 @@ fn i16_at(bytes: &[u8], at: usize) -> Result<i16, VbspError> {
     u16_at(bytes, at).map(|value| value as i16)
 }
 
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    let end = at.checked_add(4)?;
+    let bytes = bytes.get(at..end)?;
+    Some(u32::from_le_bytes(bytes.try_into().ok()?))
+}
+
 fn i32_at(bytes: &[u8], at: usize) -> Result<i32, VbspError> {
     let rest = bytes
         .get(at..at.saturating_add(4))
-        .ok_or(VbspError::TruncatedLump { index: 0, needed: at + 4, had: bytes.len() })?;
+        .ok_or(VbspError::TruncatedLump {
+            index: 0,
+            needed: at + 4,
+            had: bytes.len(),
+        })?;
     Ok(i32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]))
 }
 
@@ -907,9 +1145,16 @@ mod tests {
         // Planes: the floor plane.
         lumps[lump::PLANES].1 = vec![0u8; 20];
         // Vertices: a quad at z=0.
-        for point in [[-64.0f32, -64.0, 0.0], [64.0, -64.0, 0.0], [64.0, 64.0, 0.0], [-64.0, 64.0, 0.0]] {
+        for point in [
+            [-64.0f32, -64.0, 0.0],
+            [64.0, -64.0, 0.0],
+            [64.0, 64.0, 0.0],
+            [-64.0, 64.0, 0.0],
+        ] {
             for value in point {
-                lumps[lump::VERTICES].1.extend_from_slice(&value.to_le_bytes());
+                lumps[lump::VERTICES]
+                    .1
+                    .extend_from_slice(&value.to_le_bytes());
             }
         }
         // Edges and surfedges.
@@ -919,7 +1164,9 @@ mod tests {
             }
         }
         for index in 0..4i32 {
-            lumps[lump::SURFEDGES].1.extend_from_slice(&index.to_le_bytes());
+            lumps[lump::SURFEDGES]
+                .1
+                .extend_from_slice(&index.to_le_bytes());
         }
         // One face: plane 0, first edge 0, four edges, texinfo 0.
         let mut face = vec![0u8; 56];
@@ -962,12 +1209,12 @@ mod tests {
         // Replace the single plane with the six sides of a box.
         let mut planes = Vec::new();
         let sides: [([f32; 3], f32); 6] = [
-            ([0.0, 0.0, 1.0], 16.0),   // top
-            ([0.0, 0.0, -1.0], 16.0),  // bottom
-            ([1.0, 0.0, 0.0], 64.0),   // +x
-            ([-1.0, 0.0, 0.0], 64.0),  // -x
-            ([0.0, 1.0, 0.0], 64.0),   // +y
-            ([0.0, -1.0, 0.0], 64.0),  // -y
+            ([0.0, 0.0, 1.0], 16.0),  // top
+            ([0.0, 0.0, -1.0], 16.0), // bottom
+            ([1.0, 0.0, 0.0], 64.0),  // +x
+            ([-1.0, 0.0, 0.0], 64.0), // -x
+            ([0.0, 1.0, 0.0], 64.0),  // +y
+            ([0.0, -1.0, 0.0], 64.0), // -y
         ];
         for (normal, dist) in sides {
             for value in normal {
@@ -1011,7 +1258,10 @@ mod tests {
         let map = read(&synthetic()).expect("the synthetic map loads");
         assert_eq!(map.spawn, Vec3::new(16.0, 32.0, 48.0));
         assert!(!map.surfaces.is_empty(), "the quad became triangles");
-        assert!(map.brushes.iter().any(|brush| brush.contents & CONTENTS_SOLID != 0));
+        assert!(map
+            .brushes
+            .iter()
+            .any(|brush| brush.contents & CONTENTS_SOLID != 0));
         assert_eq!(map.material_names[0], "concrete/floor");
     }
 
@@ -1029,8 +1279,11 @@ mod tests {
 
     #[test]
     fn material_families_land_on_the_palette_slot() {
-        let mut assigned: [Option<String>; 18] = Default::default();
-        assert_eq!(material_slot("concrete/concretefloor001a", &mut assigned), 0);
+        let mut assigned: [Option<String>; 18] = std::array::from_fn(|_| None);
+        assert_eq!(
+            material_slot("concrete/concretefloor001a", &mut assigned),
+            0
+        );
         assert_eq!(material_slot("brick/brickwall001a", &mut assigned), 1);
         assert_eq!(material_slot("metal/metalwall005b", &mut assigned), 4);
         assert_eq!(assigned[0].as_deref(), Some("concrete/concretefloor001a"));
@@ -1038,10 +1291,13 @@ mod tests {
 
     #[test]
     fn a_material_with_no_family_takes_a_free_slot() {
-        let mut assigned: [Option<String>; 18] = Default::default();
+        let mut assigned: [Option<String>; 18] = std::array::from_fn(|_| None);
         let slot = material_slot("custom/strange_surface", &mut assigned);
         assert!(slot < 18);
-        assert_eq!(assigned[slot as usize].as_deref(), Some("custom/strange_surface"));
+        assert_eq!(
+            assigned[slot as usize].as_deref(),
+            Some("custom/strange_surface")
+        );
     }
 
     #[test]
@@ -1064,7 +1320,10 @@ mod tests {
             path.display(),
             map.surfaces.len(),
             map.brushes.len(),
-            map.material_names.iter().filter(|name| !name.is_empty()).count()
+            map.material_names
+                .iter()
+                .filter(|name| !name.is_empty())
+                .count()
         );
         assert!(!map.surfaces.is_empty());
         assert!(!map.brushes.is_empty());

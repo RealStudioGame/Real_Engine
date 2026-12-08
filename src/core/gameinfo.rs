@@ -154,7 +154,12 @@ pub fn parse(text: &str, path: &Path) -> Result<GameInfo, GameInfoError> {
         }
     }
 
-    Ok(GameInfo { game, title, directory, search_paths })
+    Ok(GameInfo {
+        game,
+        title,
+        directory,
+        search_paths,
+    })
 }
 
 /// Read `<directory>/gameinfo.txt`, if it is there.
@@ -297,7 +302,10 @@ fn child_directories(base: &Path) -> Vec<PathBuf> {
 }
 
 fn push_game(games: &mut Vec<GameInfo>, info: GameInfo) {
-    if !games.iter().any(|existing| existing.directory == info.directory) {
+    if !games
+        .iter()
+        .any(|existing| existing.directory == info.directory)
+    {
         games.push(info);
     }
 }
@@ -364,10 +372,7 @@ mod tests {
         let parsed = info();
         assert_eq!(parsed.game, "Real Engine");
         assert_eq!(parsed.title, "Real Engine Test Mod");
-        assert_eq!(
-            parsed.search_paths[0],
-            Path::new("C:/games/real_engine")
-        );
+        assert_eq!(parsed.search_paths[0], Path::new("C:/games/real_engine"));
     }
 
     #[test]
@@ -385,8 +390,8 @@ mod tests {
 
     #[test]
     fn a_file_without_a_gameinfo_root_is_refused() {
-        let error = parse(r#""NotGameInfo" { }"#, Path::new("gameinfo.txt"))
-            .expect_err("must be refused");
+        let error =
+            parse(r#""NotGameInfo" { }"#, Path::new("gameinfo.txt")).expect_err("must be refused");
         assert_eq!(error, GameInfoError::NotGameInfo);
     }
 
@@ -397,6 +402,9 @@ mod tests {
             Path::new("C:/games/bare/gameinfo.txt"),
         )
         .expect("parses");
-        assert_eq!(parsed.search_paths, vec![Path::new("C:/games/bare").to_path_buf()]);
+        assert_eq!(
+            parsed.search_paths,
+            vec![Path::new("C:/games/bare").to_path_buf()]
+        );
     }
 }

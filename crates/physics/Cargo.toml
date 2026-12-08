@@ -1,0 +1,39 @@
+[package]
+name = "physics"
+version = "0.1.0"
+edition = "2021"
+description = "Real Engine physics subsystem: a Jolt Physics backend behind a plain C ABI"
+license = "GPL-3.0-only"
+
+# A cdylib because the launcher loads this at runtime, the same way it loads
+# client.dll and server.dll. Nothing links against this crate at build time.
+[lib]
+name = "physics"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+# Its own workspace root: build.ps1 builds it separately from the engine so the
+# Jolt native build does not become part of the engine's dependency graph.
+[workspace]
+members = ["."]
+default-members = ["."]
+
+# Keep this profile aligned with the engine and the other modules.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "unwind"
+strip = "none"
+
+[dependencies]
+# Jolt Physics 5.6 through the safe oxijolt bindings. The default `prebuilt`
+# feature links the official release archive instead of building Jolt's C++ from
+# source, which keeps a clean build to a couple of minutes and needs no C++
+# toolchain.
+#
+# On a machine whose Cargo config sets `target.<triple>.linker` (for example to
+# rust-lld), oxijolt refuses the prebuilt archive because the linker toolset
+# cannot be tied to the archive's CRT. build.ps1 handles that by passing a
+# `link.exe` override for this crate only; see the header of lib.rs.
+oxijolt = "1.6"

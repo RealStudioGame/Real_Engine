@@ -175,7 +175,10 @@ mod tests {
     #[test]
     fn the_tickrate_is_the_one_the_simulation_uses() {
         assert_eq!(engine_tickrate(), crate::net::protocol::TICKRATE);
-        assert!(engine_tickrate() > 0.0, "a tickrate of zero divides by zero");
+        assert!(
+            engine_tickrate() > 0.0,
+            "a tickrate of zero divides by zero"
+        );
     }
 
     #[test]
@@ -184,9 +187,7 @@ mod tests {
         // nothing back rather than a crash inside the engine.
         assert_eq!(unsafe { engine_map_name(0, std::ptr::null_mut(), 16) }, 0);
         assert_eq!(
-            unsafe {
-                engine_sky_colour(1.6, 0.0, 0.0, 0.0, std::ptr::null_mut())
-            },
+            unsafe { engine_sky_colour(1.6, 0.0, 0.0, 0.0, std::ptr::null_mut()) },
             0
         );
     }
@@ -195,7 +196,10 @@ mod tests {
     fn an_index_past_the_end_of_the_map_list_writes_nothing() {
         let mut out = [0xffu8; 64];
         let count = engine_map_count();
-        assert_eq!(unsafe { engine_map_name(count + 10, out.as_mut_ptr(), 64) }, 0);
+        assert_eq!(
+            unsafe { engine_map_name(count + 10, out.as_mut_ptr(), 64) },
+            0
+        );
         assert_eq!(out[0], 0xff, "the buffer must be left alone");
     }
 
@@ -236,10 +240,16 @@ mod tests {
     #[test]
     fn the_sky_colour_comes_back_as_four_floats_in_range() {
         let mut out = [0.0f32; 4];
-        assert_eq!(unsafe { engine_sky_colour(1.6, 0.0, 45.0, 30.0, out.as_mut_ptr()) }, 1);
+        assert_eq!(
+            unsafe { engine_sky_colour(1.6, 0.0, 45.0, 30.0, out.as_mut_ptr()) },
+            1
+        );
         assert_eq!(out[3], 1.0, "alpha is opaque by construction");
         for channel in &out[..3] {
-            assert!((0.0..=1.0).contains(channel), "{channel} out of range: {out:?}");
+            assert!(
+                (0.0..=1.0).contains(channel),
+                "{channel} out of range: {out:?}"
+            );
         }
     }
 

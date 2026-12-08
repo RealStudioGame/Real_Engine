@@ -32,7 +32,13 @@ pub const LAST_CHAR: char = '\u{7f}';
 
 /// Shown for a character the font cannot draw.
 pub const REPLACEMENT: [u8; GLYPH_HEIGHT] = [
-    0b0111_1100, 0b1000_0010, 0b1001_0010, 0b1010_0010, 0b1010_0010, 0b1001_0010, 0b1000_0010,
+    0b0111_1100,
+    0b1000_0010,
+    0b1001_0010,
+    0b1010_0010,
+    0b1010_0010,
+    0b1001_0010,
+    0b1000_0010,
     0b0111_1100,
 ];
 
@@ -40,7 +46,8 @@ pub const REPLACEMENT: [u8; GLYPH_HEIGHT] = [
 ///
 /// Each byte is one row, bit 0 being the leftmost pixel, and row 0 is the top of
 /// the glyph.
-pub const GLYPHS: [[u8; GLYPH_HEIGHT]; 96] = [    [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], // space
+pub const GLYPHS: [[u8; GLYPH_HEIGHT]; 96] = [
+    [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], // space
     [0x0c, 0x0c, 0x0c, 0x0c, 0x0c, 0x00, 0x0c, 0x00], // !
     [0x12, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], // "
     [0x12, 0x12, 0x3f, 0x12, 0x12, 0x3f, 0x12, 0x00], // #
@@ -219,7 +226,7 @@ mod tests {
         assert_eq!(line_height(3), 3 * GLYPH_HEIGHT as u32);
     }
 
-#[test]
+    #[test]
     fn an_l_stands_on_its_foot_rather_than_hanging_from_it() {
         // The cheapest possible check that rows are in drawing order: an upright L
         // is a bare stem with one wide row at the bottom, so its top row is narrow
@@ -254,7 +261,12 @@ mod tests {
     fn an_e_has_three_bars_and_an_f_only_two() {
         // The pair differs only at the foot, which makes them a sharp check on
         // both row order and the ink itself.
-        let ink = |ch: char| art(ch).iter().map(|r| r.matches('#').count()).collect::<Vec<_>>();
+        let ink = |ch: char| {
+            art(ch)
+                .iter()
+                .map(|r| r.matches('#').count())
+                .collect::<Vec<_>>()
+        };
         let e = ink('E');
         let f = ink('F');
         assert!(e[3] >= 4, "E has no middle bar: {e:?}");
@@ -269,7 +281,10 @@ mod tests {
         let rows = art('T');
         let top = rows[0].matches('#').count();
         let bottom = rows[GLYPH_HEIGHT - 1].matches('#').count();
-        assert!(top > bottom, "T has {top} pixels on top and {bottom} below: {rows:?}");
+        assert!(
+            top > bottom,
+            "T has {top} pixels on top and {bottom} below: {rows:?}"
+        );
     }
 
     #[test]

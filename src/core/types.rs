@@ -121,7 +121,11 @@ impl UserCmd {
     }
 
     /// Flat 2D wish direction from the movement axes, normalized to wishspeed.
-    pub fn wish_dir(&self, forward: crate::math::Vec3, right: crate::math::Vec3) -> crate::math::Vec3 {
+    pub fn wish_dir(
+        &self,
+        forward: crate::math::Vec3,
+        right: crate::math::Vec3,
+    ) -> crate::math::Vec3 {
         let f = forward * self.forwardmove;
         let r = right * self.sidemove;
         (f + r).normalize_or_zero()

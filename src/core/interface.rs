@@ -101,7 +101,10 @@ mod tests {
         register("TestResolveWidget001", "1", Widget(7));
         let w = create_interface::<Widget>("testresolvewidget001").expect("registered");
         assert_eq!(*w, Widget(7));
-        assert_eq!(interface_version("TestResolveWidget001").as_deref(), Some("1"));
+        assert_eq!(
+            interface_version("TestResolveWidget001").as_deref(),
+            Some("1")
+        );
     }
 
     #[test]
@@ -121,7 +124,10 @@ mod tests {
         register("TestReplaceWidget001", "2", Widget(2));
         let w = create_interface::<Widget>("TestReplaceWidget001").expect("registered");
         assert_eq!(*w, Widget(2));
-        assert_eq!(interface_version("TestReplaceWidget001").as_deref(), Some("2"));
+        assert_eq!(
+            interface_version("TestReplaceWidget001").as_deref(),
+            Some("2")
+        );
         assert!(registered().iter().any(|n| n == "testreplacewidget001"));
     }
 }

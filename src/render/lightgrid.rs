@@ -91,18 +91,17 @@ impl LightGridPack {
     /// because checking 288 rows of floats every frame is work the GPU draw
     /// would rather not wait for.
     pub fn is_consistent(&self, light_count: usize) -> bool {
-        self.cells
-            .chunks_exact(2)
-            .all(|pair| {
-                let (a, b) = (pair[0], pair[1]);
-                let count = a[0] as usize;
-                let slots = [a[1], a[2], a[3], b[0], b[1], b[2]];
-                count <= LIGHTS_PER_CELL
-                    && slots[..count].iter().all(|s| {
-                        let s = *s;
-                        s >= 0.0 && s.floor() == s && (s as usize) < light_count.max(1)
-                    }) && slots[count..].iter().all(|s| *s == 0.0)
-            })
+        self.cells.chunks_exact(2).all(|pair| {
+            let (a, b) = (pair[0], pair[1]);
+            let count = a[0] as usize;
+            let slots = [a[1], a[2], a[3], b[0], b[1], b[2]];
+            count <= LIGHTS_PER_CELL
+                && slots[..count].iter().all(|s| {
+                    let s = *s;
+                    s >= 0.0 && s.floor() == s && (s as usize) < light_count.max(1)
+                })
+                && slots[count..].iter().all(|s| *s == 0.0)
+        })
     }
 }
 
@@ -113,12 +112,7 @@ impl LightGridPack {
 /// before truncating means the lamps dropped when the set overflows are the
 /// *far* ones; and packing after both steps makes the slot numbers the grid
 /// names match the arrays the shader reads.
-pub fn pack_frame(
-    camera: &Camera,
-    pixel_width: f32,
-    pixel_height: f32,
-    lights: &[Light],
-) -> Frame {
+pub fn pack_frame(camera: &Camera, pixel_width: f32, pixel_height: f32, lights: &[Light]) -> Frame {
     // The camera the renderer draws with is the one the grid must agree with,
     // including its clamps: a NaN angle would otherwise put the cells somewhere
     // the pixels are not.
@@ -126,8 +120,16 @@ pub fn pack_frame(
     // Pixel sizes feed the cell lookup, so the aspect the projection uses is
     // taken from the same numbers. Either dimension zero means the window is not
     // really there yet; an aspect of 1 keeps the maths finite until it is.
-    let width = if pixel_width.is_finite() { pixel_width.max(1.0) } else { 1.0 };
-    let height = if pixel_height.is_finite() { pixel_height.max(1.0) } else { 1.0 };
+    let width = if pixel_width.is_finite() {
+        pixel_width.max(1.0)
+    } else {
+        1.0
+    };
+    let height = if pixel_height.is_finite() {
+        pixel_height.max(1.0)
+    } else {
+        1.0
+    };
     let aspect = width / height;
     let frustum = camera.frustum(aspect);
 
@@ -141,7 +143,11 @@ pub fn pack_frame(
         if !light.position.is_finite() {
             continue;
         }
-        let radius = if light.radius.is_finite() { light.radius.max(0.0) } else { 0.0 };
+        let radius = if light.radius.is_finite() {
+            light.radius.max(0.0)
+        } else {
+            0.0
+        };
         if radius <= 0.0 {
             continue;
         }
@@ -231,13 +237,11 @@ pub fn pack_frame(
         // not open the neighbouring cell - the samples there sit half a pixel
         // away, and the conservative bounds already cover the slack.
         let cx_lo = ((x_lo / width * GRID_CELLS_X as f32) as usize).min(GRID_CELLS_X - 1);
-        let cx_hi = (((x_hi / width * GRID_CELLS_X as f32) as usize)
-            .min(GRID_CELLS_X - 1))
-        .max(cx_lo);
+        let cx_hi =
+            (((x_hi / width * GRID_CELLS_X as f32) as usize).min(GRID_CELLS_X - 1)).max(cx_lo);
         let cy_lo = ((y_lo / height * GRID_CELLS_Y as f32) as usize).min(GRID_CELLS_Y - 1);
-        let cy_hi = (((y_hi / height * GRID_CELLS_Y as f32) as usize)
-            .min(GRID_CELLS_Y - 1))
-        .max(cy_lo);
+        let cy_hi =
+            (((y_hi / height * GRID_CELLS_Y as f32) as usize).min(GRID_CELLS_Y - 1)).max(cy_lo);
 
         for cy in cy_lo..=cy_hi {
             for cx in cx_lo..=cx_hi {
@@ -269,7 +273,11 @@ fn mark_cell(grid: &mut LightGridPack, cell: usize, slot: f32) {
     // Slots 0..3 live in row `.y.z.w`, slots 3..6 in the next row's `.x.y.z`.
     // The last component of the second row stays zero and unused, so the pair
     // stays exactly two whole columns.
-    let (target_row, component) = if count < 3 { (row, 1 + count) } else { (row + 1, count - 3) };
+    let (target_row, component) = if count < 3 {
+        (row, 1 + count)
+    } else {
+        (row + 1, count - 3)
+    };
     grid.cells[target_row][component] = slot;
 }
 
@@ -306,7 +314,11 @@ mod tests {
         // partial row would read the last cell's second row as garbage.
         assert_eq!(LightGridPack::SIZE, 16 + GRID_CELLS * 32);
         assert_eq!(LightGridPack::SIZE, 4624);
-        assert_eq!(LightGridPack::SIZE % 16, 0, "a cbuffer is a whole number of rows");
+        assert_eq!(
+            LightGridPack::SIZE % 16,
+            0,
+            "a cbuffer is a whole number of rows"
+        );
         assert_eq!(std::mem::size_of::<LightGridPack>(), LightGridPack::SIZE);
     }
 
@@ -403,7 +415,10 @@ mod tests {
         assert_eq!(frame.lights.count, LIGHTS_PER_CELL + 1);
 
         let centre = frame.grid.cells[CENTRE_CELL * 2];
-        assert_eq!(centre[0], LIGHTS_PER_CELL as f32, "the cell is exactly full");
+        assert_eq!(
+            centre[0], LIGHTS_PER_CELL as f32,
+            "the cell is exactly full"
+        );
 
         // The far lamp is slot 6 and must not appear anywhere in the cell's
         // six slots: distances put slots 0..5 inside, 6 last.
@@ -441,8 +456,15 @@ mod tests {
         // makes the shader contribute nothing. The setup row is still written -
         // the shader divides by it, and a zero would turn the lookup into a NaN
         // even for a frame with no lights.
-        assert!(frame.grid.cells.iter().all(|row| row.iter().all(|v| *v == 0.0)));
-        assert_eq!(frame.grid.setup, [WIDTH, HEIGHT, GRID_CELLS_X as f32, GRID_CELLS_Y as f32]);
+        assert!(frame
+            .grid
+            .cells
+            .iter()
+            .all(|row| row.iter().all(|v| *v == 0.0)));
+        assert_eq!(
+            frame.grid.setup,
+            [WIDTH, HEIGHT, GRID_CELLS_X as f32, GRID_CELLS_Y as f32]
+        );
     }
 
     #[test]
@@ -463,9 +485,12 @@ mod tests {
         assert!(frame.grid.is_consistent(frame.lights.count));
         // Cross-check: the centre column of cells holds the lamp, and the first
         // column (screen x < 120) does not.
-        let first_column_is_clear = (0..GRID_CELLS_Y)
-            .all(|cy| frame.grid.cells[(cy * GRID_CELLS_X) * 2][0] == 0.0);
-        assert!(first_column_is_clear, "the lamp must not leak to screen edge x=0");
+        let first_column_is_clear =
+            (0..GRID_CELLS_Y).all(|cy| frame.grid.cells[(cy * GRID_CELLS_X) * 2][0] == 0.0);
+        assert!(
+            first_column_is_clear,
+            "the lamp must not leak to screen edge x=0"
+        );
     }
 
     #[test]
@@ -480,7 +505,12 @@ mod tests {
             near: 4.0,
             far: 16384.0,
         };
-        let frame = pack_frame(&camera, WIDTH, HEIGHT, &[lamp(Vec3::new(1000.0, 0.0, -200.0))]);
+        let frame = pack_frame(
+            &camera,
+            WIDTH,
+            HEIGHT,
+            &[lamp(Vec3::new(1000.0, 0.0, -200.0))],
+        );
         assert!(frame.grid.is_consistent(frame.lights.count));
         // Enough lamps packed to mean something: the lamp is in front of the
         // near plane and inside the frustum, so the cull cannot have eaten it.

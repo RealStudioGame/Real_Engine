@@ -35,6 +35,13 @@ pub const CORPSE_SECONDS: f32 = 30.0;
 /// How much health somebody has.
 pub const HEALTH: f32 = 100.0;
 
+/// How far away a hostile person notices the player, in units.
+pub const SIGHT_RANGE: f32 = 700.0;
+/// How close a hostile person has to be to hit, in units along the floor.
+pub const MELEE_RANGE: f32 = 52.0;
+/// Damage a hostile person deals per second while in reach.
+pub const MELEE_DPS: f32 = 15.0;
+
 /// What somebody is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -78,6 +85,9 @@ pub struct Npc {
     gait: f32,
     /// The classname they were placed as, kept for the console.
     pub kind: String,
+    /// Whether they chase the player and hit them when close. Map-placed people
+    /// stay peaceful; the `spawn` command makes hostile ones.
+    pub hostile: bool,
 }
 
 impl Npc {
@@ -94,6 +104,7 @@ impl Npc {
             detour: 0.0,
             gait: 0.0,
             kind: "npc_citizen".to_string(),
+            hostile: false,
         }
     }
 
@@ -105,11 +116,7 @@ impl Npc {
     pub fn bounds(&self) -> Aabb {
         let (width, height) = (16.0f32, 72.0f32);
         Aabb::new(
-            Vec3::new(
-                self.origin.x - width,
-                self.origin.y - width,
-                self.origin.z,
-            ),
+            Vec3::new(self.origin.x - width, self.origin.y - width, self.origin.z),
             Vec3::new(
                 self.origin.x + width,
                 self.origin.y + width,
@@ -133,11 +140,14 @@ impl Npc {
 
     /// The brush that stands in for them, for collision and for drawing.
     pub fn brush(&self) -> Brush {
-        let mut brush = Brush::new(self.bounds(), if self.alive() {
-            CONTENTS_MONSTER
-        } else {
-            CONTENTS_SOLID
-        });
+        let mut brush = Brush::new(
+            self.bounds(),
+            if self.alive() {
+                CONTENTS_MONSTER
+            } else {
+                CONTENTS_SOLID
+            },
+        );
         // Stamped with their own id so a trace can say *which* person it hit. Without it a
         // shot reports a brush index and the caller has to guess who that was.
         brush.entity = Some(id16(self.id));
@@ -330,7 +340,6 @@ impl Npc {
         )));
     }
 
-
     /// Take `damage`, and say whether it was the shot that finished them.
     ///
     /// Damage never goes below zero and death is not repeatable: a body shot twice does
@@ -365,17 +374,23 @@ impl Npc {
         self.yaw = delta.y.atan2(delta.x).to_degrees();
     }
 
-/// One tick of being alive: walk towards the goal, or stand still.
-///
-/// `out` collects the movements so the caller can publish the new positions and a test
-/// can see that somebody actually went somewhere.
-///
-/// Walking is a probe rather than a sweep: try the place they would be in a moment's
-/// time, and if it is inside something, try the same step at wider angles until one of
-/// them is clear. A person walking into a wall then goes round it, and a person in a
-/// doorway does not oscillate, because each attempt is a position check rather than a
-/// fraction of a collision response.
-fn step(&mut self, world: &CollisionWorld, dt: f32, speed: f32, out: &mut Vec<(EntityId, Vec3)>) {
+    /// One tick of being alive: walk towards the goal, or stand still.
+    ///
+    /// `out` collects the movements so the caller can publish the new positions and a test
+    /// can see that somebody actually went somewhere.
+    ///
+    /// Walking is a probe rather than a sweep: try the place they would be in a moment's
+    /// time, and if it is inside something, try the same step at wider angles until one of
+    /// them is clear. A person walking into a wall then goes round it, and a person in a
+    /// doorway does not oscillate, because each attempt is a position check rather than a
+    /// fraction of a collision response.
+    fn step(
+        &mut self,
+        world: &CollisionWorld,
+        dt: f32,
+        speed: f32,
+        out: &mut Vec<(EntityId, Vec3)>,
+    ) {
         if self.state == State::Dead {
             self.dead_for += dt;
             return;
@@ -429,7 +444,9 @@ fn step(&mut self, world: &CollisionWorld, dt: f32, speed: f32, out: &mut Vec<(E
         // in front of a wall instead of walking round it. A side is picked by whichever
         // one keeps them clear of the goal the longest, so the choice looks ahead rather
         // than guessing from the first step.
-        const ANGLES: [f32; 10] = [-20.0, 20.0, -45.0, 45.0, -80.0, 80.0, -120.0, 120.0, -160.0, 160.0];
+        const ANGLES: [f32; 10] = [
+            -20.0, 20.0, -45.0, 45.0, -80.0, 80.0, -120.0, 120.0, -160.0, 160.0,
+        ];
         let preferred = if self.detour == 0.0 { 0.0 } else { self.detour };
         // Reordered into a fixed array rather than a `Vec`: this runs for every person
         // blocked on every tick, and a heap allocation to sort ten floats is the kind of
@@ -523,7 +540,6 @@ const PANTS: u16 = 16; // wood_dark
 const SHOE: u16 = 7; // black
 const HAIR: u16 = 13; // rust
 
-
 /// Everybody in the level.
 #[derive(Clone, Debug, Default)]
 pub struct Npcs {
@@ -551,6 +567,41 @@ impl Npcs {
         npcs
     }
 
+    /// Put a hostile person at `origin`, facing `yaw`, and return their id.
+    pub fn spawn_hostile(&mut self, origin: Vec3, yaw: f32) -> EntityId {
+        let id = EntityId(self.next_id);
+        self.next_id = self.next_id.wrapping_add(1);
+        let mut npc = Npc::new(id, origin, yaw);
+        npc.hostile = true;
+        self.people.push(npc);
+        id
+    }
+
+    /// Send every living hostile person within [`SIGHT_RANGE`] after `target`, and
+    /// return the damage they deal to it over `dt` seconds.
+    ///
+    /// Only the horizontal distance counts for sight, so somebody on a ledge is still
+    /// noticed. A hit needs both [`MELEE_RANGE`] along the floor and to be within 64
+    /// units in height, so nobody punches through a ceiling.
+    pub fn hunt(&mut self, target: Vec3, dt: f32) -> f32 {
+        let mut damage = 0.0;
+        for npc in self.people.iter_mut() {
+            if !npc.hostile || !npc.alive() {
+                continue;
+            }
+            let flat = Vec3::new(target.x - npc.origin.x, target.y - npc.origin.y, 0.0);
+            let distance = flat.length();
+            if distance < SIGHT_RANGE && npc.state != State::Alert {
+                npc.goal = Some(Vec3::new(target.x, target.y, npc.origin.z));
+                npc.state = State::Walking;
+            }
+            if distance <= MELEE_RANGE && (target.z - npc.origin.z).abs() <= 64.0 {
+                damage += MELEE_DPS * dt;
+            }
+        }
+        damage
+    }
+
     /// How many of them are still standing.
     pub fn alive(&self) -> usize {
         self.people.iter().filter(|npc| npc.alive()).count()
@@ -560,7 +611,11 @@ impl Npcs {
     ///
     /// Separate from [`Self::tick`] so a test can place them without also moving them.
     pub fn wander(&mut self, world: &CollisionWorld) {
-        for npc in self.people.iter_mut().filter(|npc| npc.state == State::Idle) {
+        for npc in self
+            .people
+            .iter_mut()
+            .filter(|npc| npc.state == State::Idle)
+        {
             let Some(goal) = pick_goal(world, npc.origin) else {
                 continue;
             };
@@ -572,7 +627,7 @@ impl Npcs {
         }
     }
 
-/// One tick of everybody.
+    /// One tick of everybody.
     ///
     /// The movements are appended to `moved`, which the caller reuses: this runs once
     /// a tick, and handing back a fresh `Vec` each time made a room full of people pay
@@ -654,7 +709,7 @@ impl Npcs {
             .retain(|npc| npc.alive() || npc.dead_for < CORPSE_SECONDS);
     }
 
-/// Every living person, as brushes, for publishing into the collision world.
+    /// Every living person, as brushes, for publishing into the collision world.
     pub fn colliders(&self) -> Vec<Brush> {
         let mut out = Vec::new();
         self.colliders_into(&mut out);
@@ -688,11 +743,7 @@ impl Npcs {
             .map(|npc| {
                 format!(
                     "{} {} at {:?} facing {:.0}, health {:.0}",
-                    npc.id.0,
-                    npc.kind,
-                    npc.origin,
-                    npc.yaw,
-                    npc.health
+                    npc.id.0, npc.kind, npc.origin, npc.yaw, npc.health
                 )
             })
             .collect()
@@ -701,8 +752,10 @@ impl Npcs {
 
 /// Whether a classname is somebody this engine can walk.
 pub fn is_npc(classname: &str) -> bool {
-    matches!(classname, "npc_citizen" | "npc_man" | "npc_woman" | "info_npc")
-        || classname.starts_with("npc_")
+    matches!(
+        classname,
+        "npc_citizen" | "npc_man" | "npc_woman" | "info_npc"
+    ) || classname.starts_with("npc_")
 }
 
 /// Pick somewhere to walk to: a reachable spot on the floor nearby.
@@ -797,11 +850,7 @@ mod tests {
             classname: classname.to_string(),
             keys,
             brushes: Vec::new(),
-            origin: Vec3::new(
-                numbers[0],
-                numbers[1],
-                *numbers.get(2).unwrap_or(&0.0),
-            ),
+            origin: Vec3::new(numbers[0], numbers[1], *numbers.get(2).unwrap_or(&0.0)),
             connections: Vec::new(),
             kind: EntityKind::Other,
         }
@@ -810,7 +859,11 @@ mod tests {
     fn standing_people(count: usize) -> Npcs {
         let mut npcs = Npcs::default();
         for index in 0..count {
-            let mut npc = Npc::new(EntityId(index as u16), Vec3::new(index as f32 * 64.0, 0.0, 1.0), 0.0);
+            let mut npc = Npc::new(
+                EntityId(index as u16),
+                Vec3::new(index as f32 * 64.0, 0.0, 1.0),
+                0.0,
+            );
             npc.goal = Some(npc.origin + Vec3::new(200.0, 0.0, 0.0));
             npc.state = State::Walking;
             npcs.people.push(npc);
@@ -822,12 +875,30 @@ mod tests {
     fn room() -> CollisionWorld {
         let mut world = CollisionWorld::new();
         let mut floor = Brush::new(
-            Aabb::new(Vec3::new(-1024.0, -1024.0, -64.0), Vec3::new(1024.0, 1024.0, 0.0)),
+            Aabb::new(
+                Vec3::new(-1024.0, -1024.0, -64.0),
+                Vec3::new(1024.0, 1024.0, 0.0),
+            ),
             CONTENTS_SOLID,
         );
         floor.entity = None;
         world.set_brushes(vec![floor]);
         world
+    }
+
+    #[test]
+    fn hostile_people_chase_and_hurt_but_peaceful_ones_do_not() {
+        let mut npcs = Npcs::default();
+        let hostile = npcs.spawn_hostile(Vec3::new(0.0, 0.0, 0.0), 0.0);
+        npcs.people.push(Npc::new(EntityId(900), Vec3::new(10.0, 0.0, 0.0), 0.0));
+        let target = Vec3::new(30.0, 0.0, 0.0);
+        let damage = npcs.hunt(target, 1.0);
+        assert!((damage - MELEE_DPS).abs() < 1e-3, "only the hostile one hits: {damage}");
+        let far = Vec3::new(500.0, 0.0, 0.0);
+        assert_eq!(npcs.hunt(far, 1.0), 0.0, "out of reach means no damage");
+        let chaser = npcs.people.iter().find(|n| n.id == hostile).unwrap();
+        assert_eq!(chaser.state, State::Walking, "but they come for the player");
+        assert!(npcs.people.iter().filter(|n| !n.hostile).all(|n| n.goal.is_none()));
     }
 
     #[test]
@@ -839,7 +910,7 @@ mod tests {
         assert_eq!(npc.kind, "npc_citizen");
     }
 
-#[test]
+    #[test]
     fn a_person_walks_towards_their_goal_and_then_stops() {
         let world = room();
         let mut npcs = standing_people(1);
@@ -854,7 +925,10 @@ mod tests {
             ticks += 1;
         }
         let end = npcs.people[0].origin;
-        assert!(end.x > start.x + 100.0, "they walked from {start:?} to {end:?}");
+        assert!(
+            end.x > start.x + 100.0,
+            "they walked from {start:?} to {end:?}"
+        );
         assert_eq!(npcs.people[0].state, State::Idle, "and then stopped");
 
         // Standing still afterwards, because a goal that has been reached is not a new one.
@@ -879,7 +953,7 @@ mod tests {
     }
 
     #[test]
-fn a_person_cannot_walk_through_a_wall() {
+    fn a_person_cannot_walk_through_a_wall() {
         let blocked = wall_across_the_room();
         let mut npcs = standing_people(1);
         npcs.people[0].origin = Vec3::new(0.0, 0.0, 1.0);
@@ -911,13 +985,19 @@ fn a_person_cannot_walk_through_a_wall() {
         // spans the whole room, which is right for "cannot walk through" and useless here.
         let mut brushes = Vec::new();
         let mut floor = Brush::new(
-            Aabb::new(Vec3::new(-1024.0, -1024.0, -64.0), Vec3::new(1024.0, 1024.0, 0.0)),
+            Aabb::new(
+                Vec3::new(-1024.0, -1024.0, -64.0),
+                Vec3::new(1024.0, 1024.0, 0.0),
+            ),
             CONTENTS_SOLID,
         );
         floor.entity = None;
         brushes.push(floor);
         let mut wall = Brush::new(
-            Aabb::new(Vec3::new(64.0, -256.0, 0.0), Vec3::new(128.0, 1024.0, 256.0)),
+            Aabb::new(
+                Vec3::new(64.0, -256.0, 0.0),
+                Vec3::new(128.0, 1024.0, 256.0),
+            ),
             CONTENTS_SOLID,
         );
         wall.entity = None;
@@ -956,12 +1036,18 @@ fn a_person_cannot_walk_through_a_wall() {
             }
         }
 
-        assert!(detoured, "they never had to go round anything, so this proved nothing");
+        assert!(
+            detoured,
+            "they never had to go round anything, so this proved nothing"
+        );
         assert_eq!(
             facing_the_wall_while_moving, 0,
             "they moved {facing_the_wall_while_moving} ticks without facing the step they took"
         );
-        assert!(facing_the_way_they_moved > 100, "only {facing_the_way_they_moved} ticks moved");
+        assert!(
+            facing_the_way_they_moved > 100,
+            "only {facing_the_way_they_moved} ticks moved"
+        );
         let npc = &npcs.people[0];
         assert_eq!(npc.state, State::Idle, "and they should have arrived");
         assert!(
@@ -1005,7 +1091,10 @@ fn a_person_cannot_walk_through_a_wall() {
             furthest = furthest.max(travelled);
         }
 
-        assert!(gone, "they never got clear of the wall, so they never set off along it");
+        assert!(
+            gone,
+            "they never got clear of the wall, so they never set off along it"
+        );
         assert!(
             furthest > 400.0,
             "they only got {furthest} units along the wall before giving up"
@@ -1048,9 +1137,15 @@ fn a_person_cannot_walk_through_a_wall() {
             (along(SHOE), along(HAIR))
         };
         let (feet, head) = ends(0.0);
-        assert!(head > feet, "at yaw zero the head is down the `+X` end: {feet} then {head}");
+        assert!(
+            head > feet,
+            "at yaw zero the head is down the `+X` end: {feet} then {head}"
+        );
         let (feet, head) = ends(180.0);
-        assert!(head < feet, "and at yaw 180 the other way: {feet} then {head}");
+        assert!(
+            head < feet,
+            "and at yaw 180 the other way: {feet} then {head}"
+        );
 
         // Turning must not move them: the mesh is turned about the feet, so a person pivots
         // where they stand rather than sliding sideways as they turn. The centre of the
@@ -1145,8 +1240,13 @@ fn a_person_cannot_walk_through_a_wall() {
         }
         assert_eq!(npcs.people[0].origin, before, "the dead do not wander");
         assert!(
-            npcs.trace(Vec3::new(0.0, -200.0, 36.0), Vec3::new(0.0, 1.0, 0.0), 500.0, None)
-                .is_none(),
+            npcs.trace(
+                Vec3::new(0.0, -200.0, 36.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                500.0,
+                None
+            )
+            .is_none(),
             "and cannot be shot again"
         );
     }
@@ -1181,12 +1281,22 @@ fn a_person_cannot_walk_through_a_wall() {
 
         // Behind a wall, nobody is hit at all.
         assert_eq!(
-            npcs.trace(Vec3::new(0.0, 0.0, 36.0), Vec3::new(1.0, 0.0, 0.0), 500.0, Some(50.0)),
+            npcs.trace(
+                Vec3::new(0.0, 0.0, 36.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                500.0,
+                Some(50.0)
+            ),
             None
         );
         // Out of range.
         assert_eq!(
-            npcs.trace(Vec3::new(0.0, 0.0, 36.0), Vec3::new(1.0, 0.0, 0.0), 50.0, None),
+            npcs.trace(
+                Vec3::new(0.0, 0.0, 36.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                50.0,
+                None
+            ),
             None
         );
     }
@@ -1197,7 +1307,12 @@ fn a_person_cannot_walk_through_a_wall() {
         npcs.people[0].origin = Vec3::new(100.0, 0.0, 1.0);
         // Well over their head: a person is 72 units tall.
         assert_eq!(
-            npcs.trace(Vec3::new(0.0, 0.0, 400.0), Vec3::new(1.0, 0.0, 0.0), 500.0, None),
+            npcs.trace(
+                Vec3::new(0.0, 0.0, 400.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                500.0,
+                None
+            ),
             None
         );
     }
@@ -1241,9 +1356,7 @@ fn a_person_cannot_walk_through_a_wall() {
     fn an_idle_room_of_people_sends_them_off_in_different_directions() {
         let world = room();
         let entities: Vec<Entity> = (0..6)
-            .map(|index| {
-                placed("npc_citizen", &format!("{} 0 1", index * 64))
-            })
+            .map(|index| placed("npc_citizen", &format!("{} 0 1", index * 64)))
             .collect();
         let mut npcs = Npcs::from_file(&entities);
         npcs.wander(&world);
@@ -1279,13 +1392,19 @@ fn a_person_cannot_walk_through_a_wall() {
     fn wall_across_the_room() -> CollisionWorld {
         let mut brushes = Vec::new();
         let mut floor = Brush::new(
-            Aabb::new(Vec3::new(-1024.0, -1024.0, -64.0), Vec3::new(1024.0, 1024.0, 0.0)),
+            Aabb::new(
+                Vec3::new(-1024.0, -1024.0, -64.0),
+                Vec3::new(1024.0, 1024.0, 0.0),
+            ),
             CONTENTS_SOLID,
         );
         floor.entity = None;
         brushes.push(floor);
         let mut wall = Brush::new(
-            Aabb::new(Vec3::new(64.0, -1024.0, 0.0), Vec3::new(128.0, 1024.0, 256.0)),
+            Aabb::new(
+                Vec3::new(64.0, -1024.0, 0.0),
+                Vec3::new(128.0, 1024.0, 256.0),
+            ),
             CONTENTS_SOLID,
         );
         wall.entity = None;
@@ -1309,9 +1428,3 @@ fn a_person_cannot_walk_through_a_wall() {
         );
     }
 }
-
-
-
-
-
-

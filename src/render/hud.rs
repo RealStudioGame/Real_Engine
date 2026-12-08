@@ -9,10 +9,10 @@
 //! Everything here builds plain geometry in [`TextBatch`] form, so the layout
 //! can be tested without a GPU.
 
+use crate::loading::LoadStage;
 use crate::math::Vec3;
 use crate::render::font;
 use crate::render::geometry::Camera;
-use crate::loading::LoadStage;
 
 /// Screen-space rectangle in pixels, top-left origin.
 ///
@@ -78,23 +78,13 @@ impl Rect {
         let y = self.y.max(other.y);
         let right = self.right().min(other.right());
         let bottom = self.bottom().min(other.bottom());
-        Rect::new(
-            x,
-            y,
-            (right - x).max(0) as u32,
-            (bottom - y).max(0) as u32,
-        )
+        Rect::new(x, y, (right - x).max(0) as u32, (bottom - y).max(0) as u32)
     }
 
     /// A rect covering `width` x `height` centred on this one.
     pub fn centered(&self, width: u32, height: u32) -> Rect {
         let (cx, cy) = self.center();
-        Rect::new(
-            cx - width as i32 / 2,
-            cy - height as i32 / 2,
-            width,
-            height,
-        )
+        Rect::new(cx - width as i32 / 2, cy - height as i32 / 2, width, height)
     }
 }
 
@@ -308,7 +298,12 @@ impl TextBatch {
             clip,
         );
         self.push_rect(
-            Rect::new(rect.right() - t, rect.y + t, t as u32, rect.height - 2 * t as u32),
+            Rect::new(
+                rect.right() - t,
+                rect.y + t,
+                t as u32,
+                rect.height - 2 * t as u32,
+            ),
             color,
             clip,
         );
@@ -633,11 +628,7 @@ mod tests {
     #[test]
     fn clearing_resets_both_buffers() {
         let mut batch = TextBatch::default();
-        batch.push_rect(
-            Rect::new(0, 0, 4, 4),
-            Color::rgb(1.0, 1.0, 1.0),
-            screen(),
-        );
+        batch.push_rect(Rect::new(0, 0, 4, 4), Color::rgb(1.0, 1.0, 1.0), screen());
         batch.push_text("x", 0, 0, 1, Color::rgb(1.0, 1.0, 1.0), screen());
         batch.clear();
         assert!(batch.is_empty());
@@ -677,12 +668,7 @@ mod tests {
         // the screen, so Ready adds a whole half-screen of quads that Parsing
         // does not have.
         let mut early = TextBatch::default();
-        draw_loading(
-            &mut early,
-            screen(),
-            "m",
-            &LoadStage::Parsing("m".into()),
-        );
+        draw_loading(&mut early, screen(), "m", &LoadStage::Parsing("m".into()));
         let mut late = TextBatch::default();
         draw_loading(&mut late, screen(), "m", &LoadStage::Ready);
         assert!(
@@ -721,7 +707,10 @@ mod tests {
             &[("Alice".to_string(), Vec3::new(100.0, 0.0, 0.0))],
             screen(),
         );
-        assert!(!batch.is_empty(), "a nametag ahead of the camera should draw");
+        assert!(
+            !batch.is_empty(),
+            "a nametag ahead of the camera should draw"
+        );
         // Every vertex is on-screen.
         for v in &batch.vertices {
             assert!(v.x >= 0.0 && v.x <= 800.0, "x={}", v.x);

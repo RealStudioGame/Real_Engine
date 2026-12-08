@@ -58,9 +58,7 @@ impl Aabb {
 
     #[inline]
     pub fn is_valid(&self) -> bool {
-        self.maxs.x >= self.mins.x
-            && self.maxs.y >= self.mins.y
-            && self.maxs.z >= self.mins.z
+        self.maxs.x >= self.mins.x && self.maxs.y >= self.mins.y && self.maxs.z >= self.mins.z
     }
 
     /// Grow the box by `amount` on every side.
@@ -182,7 +180,10 @@ mod tests {
     #[test]
     fn closest_point_clamps() {
         let b = Aabb::new(Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0));
-        assert_eq!(b.closest_point(Vec3::new(5.0, -5.0, 1.0)), Vec3::new(2.0, 0.0, 1.0));
+        assert_eq!(
+            b.closest_point(Vec3::new(5.0, -5.0, 1.0)),
+            Vec3::new(2.0, 0.0, 1.0)
+        );
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! `tier0` equivalent: cvars, commands, the console buffer and the log.
 
+pub mod cfg;
 pub mod commands;
 pub mod console;
-pub mod cfg;
 pub mod cvar;
 pub mod error;
 pub mod gameinfo;
